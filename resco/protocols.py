@@ -18,8 +18,11 @@ def finish(raw, assignment, held, config):
     result["train"] = drop_conflicts(result["train"], config["dataset"]).reset_index(drop=True)
     known = set(raw.loc[~held, "Attack"].astype(str))
     for name in PARTS[:-1]:
-        missing = known - set(result[name].Attack.astype(str))
-        if missing:
+        present = set(result[name].Attack.astype(str))
+        missing = known - present
+        allow_partial = (name == "val_sel" and config["data"].get("protocol") == "temporal"
+                         and config["data"].get("selection_present_only", False))
+        if not present or (missing and not allow_partial):
             raise ValueError(f"{name} lacks known classes {sorted(missing)}; report infeasible split")
     if not len(result["test_unknown"]):
         raise ValueError("No held-out flows retained")

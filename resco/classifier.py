@@ -110,10 +110,12 @@ def fit_classifier(dataset, encoder, seed, root=ROOT, device="cpu", data=None, c
     model.resco_["encoder"] = fingerprint
     del z
     y_sel = graphs["val_sel"]["y"].numpy()
+    sel_labels = (np.unique(y_sel).tolist() if config["data"].get("selection_present_only", False)
+                  else list(range(metadata["K"])))
     model.resco_["sel_macro_f1"] = float(f1_score(y_sel, classify(model, embed(net, graphs["val_sel"], context,
                                                                                  batch, device)),
-                                                 labels=list(range(metadata["K"])), average="macro",
-                                                 zero_division=0))
+                                                 labels=sel_labels, average="macro", zero_division=0))
+    model.resco_["selection_labels"] = sel_labels
     save_classifier(model, path)
     print(f"  {model.resco_['seconds']:.0f} s, E_sel macro-F1 {model.resco_['sel_macro_f1']:.4f}, "
           f"{path.stat().st_size / 2 ** 20:,.0f} MB saved", flush=True)

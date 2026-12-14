@@ -190,6 +190,8 @@ def multilabel_rows(raw):
     # Rows whose record (both addresses and every flow attribute) appears under more than one label; every copy
     # goes. Records are grouped by a 64-bit row hash, and the exact column values confirm each candidate.
     columns = [c for c in raw.columns if c not in ("Label", "Attack", "Label_15class", "row_id", "Timestamp")]
+    if raw.empty:
+        return np.zeros(0, dtype=bool)
     label = pd.factorize(raw.Attack.astype(str))[0]
     key = np.concatenate([pd.util.hash_pandas_object(raw.iloc[i:i + 2_000_000][columns], index=False).to_numpy()
                           for i in range(0, len(raw), 2_000_000)])
@@ -229,7 +231,7 @@ def split(raw, config):
     return {name: part.reset_index(drop=True) for name, part in parts.items()}
 
 
-def host_split(raw, config):
+def host_split(raw, config, return_manifest=False):
     # Each host (IP address) goes to train, validation or test with the split's shares; a flow is kept only when
     # both endpoints fall in the same part, and held-out flows only in the test part.
     cfg = config["split"]
@@ -240,8 +242,45 @@ def host_split(raw, config):
     s, d = part[hosts.get_indexer(src)], part[hosts.get_indexer(dst)]
     held = raw.Attack.astype(str).isin(config["data"]["held_out"]).to_numpy()
     pick = lambda mask: raw[(s == d) & mask].reset_index(drop=True)
-    return dict(train=drop_conflicts(pick(~held & (s == 0)), config.get("dataset", "")).reset_index(drop=True),
-                val=pick(~held & (s == 1)), test_known=pick(~held & (s == 2)), test_unknown=pick(held & (s == 2)))
+    train = pick(~held & (s == 0))
+    parts = dict(train=drop_conflicts(train, config.get("dataset", "")).reset_index(drop=True),
+                 val=pick(~held & (s == 1)), test_known=pick(~held & (s == 2)), test_unknown=pick(held & (s == 2)))
+    if not return_manifest:
+        return parts
+    manifest = dict(host_seed=config["data"]["host_seed"],
+                    host_counts=np.bincount(part, minlength=3).tolist(),
+                    host_groups={name: hosts[part == i].tolist()
+                                 for i, name in enumerate(("train", "validation", "test"))},
+                    cross_group_discarded=int((s != d).sum()),
+                    held_out_non_test_discarded=int(((s == d) & held & (s != 2)).sum()),
+                    training_conflicts_discarded=len(train)-len(parts["train"]),
+                    retained_rows=sum(map(len, parts.values())))
+    if sum(manifest[k] for k in ("cross_group_discarded", "held_out_non_test_discarded",
+                                 "training_conflicts_discarded", "retained_rows")) != len(raw):
+        raise ValueError("Host split accounting mismatch")
+    return parts, manifest
+
+
+def validate_host_parts(parts, manifest, raw, config):
+    """Check original host identities before unseen endpoints share a sentinel."""
+    groups = {n: set(v) for n, v in manifest["host_groups"].items()}
+    if any(groups[a] & groups[b] for a,b in (("train","validation"),("train","test"),("validation","test"))):
+        raise ValueError("Overlapping host groups")
+    known = set(raw.Attack.astype(str)) - set(config["data"]["held_out"])
+    held = set(config["data"]["held_out"])
+    if len(known - {"Benign"}) < 2:
+        raise ValueError("Host protocol requires at least two known attack classes")
+    for name, rows in parts.items():
+        group = "train" if name == "train" else "validation" if name.startswith("val_") else "test"
+        endpoints = set(rows.IPV4_SRC_ADDR.astype(str)) | set(rows.IPV4_DST_ADDR.astype(str))
+        if not endpoints <= groups[group]:
+            raise ValueError(f"Wrong host group: {name}")
+        counts = rows.Attack.astype(str).value_counts()
+        if name == "test_unknown":
+            if len(rows) < 100 or not set(counts.index) <= held:
+                raise ValueError("Infeasible host split: unknown test support/labels")
+        elif not set(counts.index) <= known or any(counts.get(c,0) < 10 for c in known):
+            raise ValueError(f"Infeasible host split: known-class support in {name}")
 
 
 def validation_halves(parts, config):
@@ -357,16 +396,26 @@ def prepare(dataset, root=ROOT, force=False):
     raw = load_raw(name, root)
     features = feature_columns(raw)
     protocol = config["data"].get("protocol", "primary")
+    host_manifest = None
     if protocol in ("duplicate", "temporal"):
         from .protocols import grouped_split, temporal_split
         parts = (grouped_split(raw, config, features) if protocol == "duplicate" else temporal_split(raw, config))
     elif protocol == "primary":
-        parts = validation_halves(split(raw, config), config)
+        if "host_seed" in config["data"]:
+            host_parts, host_manifest = host_split(raw, config, return_manifest=True)
+            parts = validation_halves(host_parts, config)
+            validate_host_parts(parts, host_manifest, raw, config)
+            protocol = "host"
+        else:
+            parts = validation_halves(split(raw, config), config)
     else:
         raise ValueError(f"Unknown split protocol: {protocol}")
     graphs, metadata = build_graphs(parts, fit_scaler(parts["train"], features), features,
                                     config["split"]["clip"])
     metadata["protocol"] = protocol
+    metadata["selection_present_only"] = bool(config["data"].get("selection_present_only", False))
+    if host_manifest is not None:
+        metadata["host_manifest"] = host_manifest
     metadata["raw_rows"] = len(raw)          # flows before the split (after the per-class sample, if any)
     save_data(name, graphs, metadata, root)
     print(f"{name}: prepared {len(raw):,} flows, {metadata['num_nodes']:,} nodes, "
@@ -393,9 +442,14 @@ def load_splits(dataset, root, names):
     metadata = read_json(folder / "dataset.json")
     if metadata.get("schema_version") != 2:
         raise ValueError("Legacy prepared data: rerun prepare --force, then train --force")
+    expected_policy = bool(load_config(dataset)["data"].get("selection_present_only", False))
+    if bool(metadata.get("selection_present_only", False)) != expected_policy:
+        raise ValueError("Selection policy changed: prepare --force, then train --force")
     graphs = {n: torch.load(folder / f"{n}.pt", map_location="cpu", weights_only=True) for n in names}
     for name, graph in graphs.items():
         n = len(graph["y"])
+        if not n:
+            raise ValueError(f"Empty prepared split: {name}")
         if graph["edge_index"].shape != (2, n) or graph["edge_attr"].shape != (n, metadata["F"]):
             raise ValueError(f"Prepared tensors have unexpected shapes: {name}")
         known = (graph["y"] >= 0) & (graph["y"] < metadata["K"])

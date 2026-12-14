@@ -36,7 +36,8 @@ def validate(graphs, meta):
         if name == "test_unknown":
             if not (y == K).all():
                 raise ValueError("Invalid unknown labels")
-        elif (y < 0).any() or (y >= K).any() or len(np.unique(y)) != K:
+        elif ((y < 0).any() or (y >= K).any()
+              or (len(np.unique(y)) != K and not (name == "val_sel" and meta.get("selection_present_only", False)))):
             raise ValueError(f"Known class coverage failure: {name}")
         x = graph["edge_attr"]
         if not torch.isfinite(x).all() or (x < meta["clip"][0]).any() or (x > meta["clip"][1]).any():

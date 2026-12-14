@@ -40,9 +40,14 @@ class PipelineTest(unittest.TestCase):
             save_data(dataset,graphs,meta,root)
             validate(graphs,meta)
             torch.manual_seed(42)
+            folder=data_folder(dataset,root)
+            # Fitting must not even require test files or calibration tensors.
+            for name in ("val_thr","test_known","test_unknown"):
+                (folder/f"{name}.pt").unlink()
             for encoder in ("resco","flow-only"):
-                train_seed(dataset,encoder,1,root,epochs=2,patience=1,device="cpu",data=(graphs,meta))
-                fit_classifier(dataset,encoder,1,root,"cpu",data=(graphs,meta))
+                train_seed(dataset,encoder,1,root,epochs=2,patience=1,device="cpu")
+                fit_classifier(dataset,encoder,1,root,"cpu")
+            save_data(dataset,graphs,meta,root)
             out=evaluate_seed(dataset,"resco",1,root)
             raw=run(dataset,1,"raw",root,"cpu")
             fallback=run(dataset,1,"fallback",root,"cpu")

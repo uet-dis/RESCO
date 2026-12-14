@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 
 from resco.protocols import grouped_split, temporal_split
-from resco.openset_data import build_graphs, fit_scaler
+from resco.openset_data import build_graphs, fit_scaler, host_split, validation_halves, validate_host_parts
 from resco.verify import validate
 
 
@@ -55,6 +55,40 @@ class ProtocolTests(unittest.TestCase):
         bad=raw.copy(); bad.loc[0,"Timestamp"]="4/7/2017 7:00"
         with self.assertRaises(ValueError):
             temporal_split(bad,cfg)
+
+    def test_temporal_missing_selection_class(self):
+        # A 10-row tie straddles the 85% boundary and goes wholly to calibration.
+        times = pd.date_range("2020-01-01", periods=100, freq="min").astype(str).tolist()
+        a = times[:80] + [times[80]]*10 + times[90:]
+        raw = pd.DataFrame(dict(IPV4_SRC_ADDR=["a"]*220, IPV4_DST_ADDR=["b"]*220,
+                                Attack=["Benign"]*100+["A"]*100+["U"]*20,
+                                row_id=np.arange(220), x=np.arange(220,dtype=float),
+                                Timestamp=times+a+times[:20]))
+        cfg = dict(self.cfg, data=dict(held_out=["U"], protocol="temporal", timestamp_dayfirst=False,
+                                      selection_present_only=True))
+        parts = temporal_split(raw,cfg)
+        self.assertNotIn("A", parts["val_sel"].Attack.values)
+        self.assertIn("A", parts["val_thr"].Attack.values)
+        graphs, meta = build_graphs(parts,fit_scaler(parts["train"],["x"]),["x"],[-10.,10.])
+        meta["selection_present_only"] = True
+        validate(graphs,meta)
+        cfg["data"]["selection_present_only"] = False
+        with self.assertRaises(ValueError):
+            temporal_split(raw,cfg)
+
+    def test_host_manifest_and_support(self):
+        hosts = [f"h{i:03}" for i in range(100)]
+        rows = [(h,h,c,j) for h in hosts for c in ("Benign","A","B","U") for j in range(30)]
+        raw = pd.DataFrame(rows,columns=["IPV4_SRC_ADDR","IPV4_DST_ADDR","Attack","x"])
+        raw["x"] = np.arange(len(raw))
+        raw["row_id"] = np.arange(len(raw))
+        cfg = dict(self.cfg, data=dict(held_out=["U"],host_seed=42))
+        first, manifest = host_split(raw,cfg,return_manifest=True)
+        parts = validation_halves(first,cfg)
+        validate_host_parts(parts,manifest,raw,cfg)
+        self.assertEqual(sum(manifest["host_counts"]),100)
+        self.assertEqual(set(parts["test_unknown"].Attack),{"U"})
+        self.assertTrue(set(parts["val_sel"].row_id).isdisjoint(parts["val_thr"].row_id))
 
 if __name__=="__main__":
     unittest.main()

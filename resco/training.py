@@ -55,6 +55,10 @@ def train_pair(train, val, K, F, seed, name, config, epochs=None, patience=None,
     means, degrees = context if context is not None else training_profiles(train, device, encoder.undirected,
                                                                             encoder.squares)
     batch, n_train, n_val = cfg["batch_size"], len(train["y"]), len(val["y"])
+    selection_labels = (sorted(val["y"].unique().cpu().tolist())
+                        if config.get("data", {}).get("selection_present_only", False) else list(range(K)))
+    if not n_val:
+        raise ValueError("Empty checkpoint-selection set")
     best_f1, best_epoch, stale, best, history = -1., 0, 0, None, []
     for epoch in range(1, epochs + 1):
         started = time.perf_counter()
@@ -85,7 +89,7 @@ def train_pair(train, val, K, F, seed, name, config, epochs=None, patience=None,
                 z = encoder(*means, edge, val["edge_attr"][idx].to(device).float(), degrees)
                 predictions.append(head(z).argmax(1).cpu())
         val_f1 = float(f1_score(val["y"].numpy(), torch.cat(predictions).numpy(), average="macro",
-                                labels=list(range(K)), zero_division=0))
+                                labels=selection_labels, zero_division=0))
         if val_f1 > best_f1:
             best_f1, best_epoch, stale = val_f1, epoch, 0
             best = [{k: v.detach().cpu().clone() for k, v in m.state_dict().items()} for m in (encoder, head)]
@@ -119,9 +123,12 @@ def model_config(config, encoder, seed, metadata, epochs=None, patience=None):
     # Everything a checkpoint was trained with; stored inside the checkpoint.
     training = dict(config["training"], epochs=epochs or config["training"]["epochs"],
                     patience=patience or config["training"]["patience"])
-    return dict(dataset=config["dataset"], encoder=encoder, seed=seed, F=metadata["F"], K=metadata["K"],
-                classes=metadata["classes"], model=config["model"], training=training,
-                fit_fingerprint=metadata.get("fit_fingerprint"))
+    result = dict(dataset=config["dataset"], encoder=encoder, seed=seed, F=metadata["F"], K=metadata["K"],
+                  classes=metadata["classes"], model=config["model"], training=training,
+                  fit_fingerprint=metadata.get("fit_fingerprint"))
+    if config.get("data", {}).get("selection_present_only", False):
+        result["selection_metric"] = "present-known-class macro-F1"
+    return result
 
 
 def same_settings(stored, current):
@@ -167,6 +174,9 @@ def load_model(dataset, encoder, seed, metadata, root=ROOT, device="cpu"):
     for key, value in expected.items():
         if checkpoint["config"].get(key) != value:
             raise ValueError(f"{path} does not match the prepared data ({key})")
+    if load_config(dataset)["data"].get("selection_present_only", False):
+        if checkpoint["config"].get("selection_metric") != "present-known-class macro-F1":
+            raise ValueError("Temporal checkpoint selection policy changed: train --force")
     model = checkpoint["config"]["model"]
     net = Encoder(metadata["F"], encoder, model).to(device)
     head = Head(metadata["K"], model).to(device)
