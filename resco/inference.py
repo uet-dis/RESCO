@@ -80,15 +80,25 @@ class FrozenRESCO:
         src = [self.node_map.get(str(ip), self.unseen) for ip in srcs]
         dst = [self.node_map.get(str(ip), self.unseen) for ip in dsts]
         values = np.asarray(features, dtype=np.float64)
+        if not len(src) and not len(dst) and values.size == 0:
+            return np.empty(0, np.int64), np.empty(0, np.float64)
         if values.shape != (len(src), len(self.features)) or len(dst) != len(src):
             raise ValueError("Expected one raw feature row per endpoint pair")
-        if not len(src):
-            return np.empty(0, np.int64), np.empty(0, np.float64)
         x = apply_scaler(safe_cast(values), self.scaler, self.clip)
         return self.predict_preprocessed(src, dst, x)
 
     def predict_preprocessed(self, src, dst, x):
         """Internal evaluation path with frozen integer endpoint IDs and scaled features."""
+        src, dst, x = np.asarray(src), np.asarray(dst), np.asarray(x)
+        if src.ndim != 1 or dst.shape != src.shape or x.shape != (len(src), len(self.features)):
+            raise ValueError("Expected aligned prepared inputs")
+        if not len(src):
+            return np.empty(0, np.int64), np.empty(0, np.float64)
+        for ids in (src, dst):
+            if ids.dtype.kind not in "iu" or (ids < 0).any() or (ids >= self.cache.src.shape[0]).any():
+                raise ValueError("Invalid endpoint index")
+        if not np.isfinite(x).all():
+            raise ValueError("Nonfinite prepared features")
         z = self.cache.encode(src, dst, x).cpu().numpy()
         scores = knn_distance(self.bank, z, (self.k,))[:, 0]
         accepted = scores <= self.tau

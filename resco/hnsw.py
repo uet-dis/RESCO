@@ -15,7 +15,7 @@ from .config import ROOT, default_device, write_json
 from .encoder import embed
 from .evaluation import EVAL_SPLITS, evaluation_state, metrics
 from .rejector import fit_bank, normalize, knn_distance, sample_bank, calibrate, decide
-from .provenance import evaluation_manifest
+from .provenance import evaluation_manifest, array_digest
 
 
 def build_hnsw(z, links=32, ef_search=64, ef_construction=40):
@@ -83,6 +83,8 @@ def run(dataset,seed,root=ROOT,device=None,links=32,ef_search=64,ef_construction
             for n in ("test_known","test_unknown")})
     out = dict(dataset=config["dataset"],seed=seed,settings=settings,bank_actual=len(ids),
                links=links,ef_search=ef_search,ef_construction=ef_construction,
+               bank_row_digest=array_digest(train["row_id"][ids].numpy()),
+               exact_tau=t_exact["tau"], hnsw_tau=t_hnsw["tau"], calibration_source="val_thr",
                scope="CPU search-only on identical normalized vectors; not raw-to-label latency",
                exact=result("exact",t_exact),comparisons=comparison,
                search_seconds=seconds,build_seconds=dict(exact=exact_build,hnsw=approx_build),

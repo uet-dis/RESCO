@@ -56,6 +56,8 @@ def build_index(bank, backend=None):
 
 def normalize(z):
     z = np.asarray(z, dtype=np.float32)
+    if z.ndim != 2 or not np.isfinite(z).all():
+        raise ValueError("Expected finite embedding matrix")
     return np.ascontiguousarray(z / (np.linalg.norm(z, axis=1, keepdims=True) + 1e-12), dtype=np.float32)
 
 
@@ -73,7 +75,9 @@ def knn_distance(bank, z, ks=(1,)):
     out = np.empty((len(q), len(ks)), np.float64)
     columns = np.array(ks) - 1
     for start in range(0, len(q), 50_000):
-        d2, _ = bank[0].search(q[start:start + 50_000], max(ks))
+        d2, ids = bank[0].search(q[start:start + 50_000], max(ks))
+        if (ids < 0).any() or not np.isfinite(d2).all():
+            raise ValueError("Search returned missing neighbors or nonfinite distances")
         out[start:start + 50_000] = np.sqrt(np.maximum(d2[:, columns], 0.)).astype(np.float64)
     return out
 
@@ -88,6 +92,8 @@ def calibrate(scores, labels, K, benign_id, frr=.01, rule="global", *, predictio
     scores, labels = np.asarray(scores), np.asarray(labels)
     if scores.ndim != 1 or labels.shape != scores.shape or not len(scores) or not np.isfinite(scores).all():
         raise ValueError("Calibration requires finite one-dimensional scores and aligned labels")
+    if K < 1 or not 0 <= benign_id < K or not np.isin(labels, np.arange(K)).all():
+        raise ValueError("Calibration labels must belong to the known class set")
     if rule in ("per_class", "benign_attack"):
         predictions = np.asarray(predictions)
         if predictions.shape != scores.shape or not np.isin(predictions, np.arange(K)).all():

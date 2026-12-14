@@ -67,6 +67,11 @@ class PipelineTest(unittest.TestCase):
             self.assertEqual(comparison["training_head"]["name"],"MLP training head")
             self.assertEqual(comparison["downstream"][0]["name"],"ET")
             state=FrozenRESCO.from_dataset(dataset,1,root,"cpu","cpu")
+            self.assertEqual(len(state.predict_batch([],[],[])[0]),0)
+            with self.assertRaises(ValueError):
+                state.predict_preprocessed([-1],[0],[[0.,0.]])
+            with self.assertRaises(ValueError):
+                state.predict_preprocessed([0],[0],[[np.nan,0.]])
             known=parts["test_known"].iloc[0]
             q=[known.x,known.y]
             label,score=state.predict_one(known.IPV4_SRC_ADDR,known.IPV4_DST_ADDR,q)

@@ -305,6 +305,8 @@ def safe_cast(values):
 def fit_scaler(train, features):
     # Min-max scaling fitted on Benign training flows only.
     benign = train.loc[train.Attack.astype(str) == "Benign", features].to_numpy(np.float64)
+    if not len(benign):
+        raise ValueError("Benign training rows required to fit scaler")
     x = safe_cast(benign)
     low = x.min(0)
     scale = x.max(0) - low
@@ -452,6 +454,13 @@ def load_splits(dataset, root, names):
             raise ValueError(f"Empty prepared split: {name}")
         if graph["edge_index"].shape != (2, n) or graph["edge_attr"].shape != (n, metadata["F"]):
             raise ValueError(f"Prepared tensors have unexpected shapes: {name}")
+        edge = graph["edge_index"]
+        if (edge < 0).any() or (edge >= metadata["num_nodes"]).any():
+            raise ValueError(f"Invalid endpoint IDs: {name}")
+        if name == "train" and (edge == metadata["unseen_node"]).any():
+            raise ValueError("Training contains unseen sentinel")
+        if not torch.isfinite(graph["edge_attr"]).all():
+            raise ValueError(f"Nonfinite features: {name}")
         known = (graph["y"] >= 0) & (graph["y"] < metadata["K"])
         if name == "test_unknown" and not bool((graph["y"] == metadata["K"]).all()):
             raise ValueError("test_unknown must carry the Unknown label only")

@@ -5,7 +5,7 @@ from resco.theory import (pooling_distortion, profile_bound, support_embedding_b
                           support_score_bound, rejection_certificate, cache_payload_bytes, cache_break_even)
 from resco.encoder import Encoder, leave_one_out_mean
 from resco.inference import FrozenDirectionalEncoder
-from resco.rejector import fit_bank, knn_distance
+from resco.rejector import fit_bank, knn_distance, calibrate
 
 
 class TheoryTests(unittest.TestCase):
@@ -39,6 +39,18 @@ class TheoryTests(unittest.TestCase):
         np.testing.assert_array_equal(ties["stable_acceptance"],[True,False,False])
         np.testing.assert_array_equal(ties["stable_rejection"],[False,False,True])
         np.testing.assert_allclose(support_embedding_bound([1,10],[2,20],1,2.,3.),[50.,7.])
+
+    def test_known_only_calibration_and_k2(self):
+        with self.assertRaises(ValueError):
+            calibrate(np.array([.1,.2]),np.array([0,2]),2,0)
+        with self.assertRaises(ValueError):
+            calibrate(np.array([.1,.2]),np.array([-1,0]),2,0)
+        rng = np.random.default_rng(8)
+        z = rng.normal(size=(20,5))
+        other = z + rng.normal(scale=.01,size=z.shape)
+        bank = fit_bank(rng.normal(size=(30,5)), "cpu")
+        r, q = (knn_distance(bank,v,(2,))[:,0] for v in (z,other))
+        self.assertTrue(np.all(np.abs(r-q) <= support_score_bound(z,np.linalg.norm(z-other,axis=1))+1e-5))
 
     def test_cold_start_and_cache_cost(self):
         net = Encoder(2,"resco",{"embedding_dim":4}).eval()

@@ -9,6 +9,22 @@ import torch
 from .config import ROOT
 
 
+def array_digest(values):
+    a = np.ascontiguousarray(values)
+    digest = hashlib.sha256()
+    digest.update(f"{a.dtype}:{a.shape}".encode())
+    digest.update(memoryview(a).cast("B"))
+    return digest.hexdigest()
+
+
+def file_digest(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def split_digest(graph):
     digest = hashlib.sha256()
     for key in ("row_id","edge_index","edge_attr","y","y_unknown_id"):

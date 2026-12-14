@@ -208,6 +208,8 @@ It evaluates the training MLP head separately from ET on E_sel without loading t
 
 `resco.baseline_artifacts` is an optional adapter for recovered external-baseline scalar scores and candidate labels. It requires a manifest with the dataset, seed, method, classes, fit fingerprint, three split digests, score direction and original training configuration, plus `val_thr.npz`, `test_known.npz` and `test_unknown.npz` containing aligned row_id, score and prediction arrays. Specify `--mode original` (requires original_tau and original_tau_source) or `--mode recalibrated` (known E_thr quantile) explicitly, and supply `--output`. The adapter does not reproduce the missing baseline training algorithms or retroactively establish provenance.
 
+See [method-to-code mapping](docs/method_mapping.md) and the empty [paper result provenance template](docs/paper_results_manifest.csv). Populate the latter with recovered artifacts; the template does not establish reproduction. The strict input checks, audit diagnostics and provenance fields do not change the primary encoder or its configured hyperparameters.
+
 ## Citation
 
 The citation will be added on publication.

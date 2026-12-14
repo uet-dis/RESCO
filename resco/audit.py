@@ -59,7 +59,7 @@ def audit(dataset, seed, per_bin=2000, device=None, root=ROOT):
     config = load_config(dataset)
     graphs, metadata = load_fit_data(dataset, root, include_calibration=True)
     train, cal = graphs["train"], graphs["val_thr"]
-    net, _, _ = load_model(dataset, "resco", seed, metadata, root, device)
+    net, _, checkpoint = load_model(dataset, "resco", seed, metadata, root, device)
     context = training_profiles(train, device)
     probes, candidates, support = select_probes(train, context, per_bin, seed)
     settings = config["rejection"]
@@ -81,12 +81,12 @@ def audit(dataset, seed, per_bin=2000, device=None, root=ROOT):
     x = train["edge_attr"][probes].to(device)
     src, dst = edge
     full_s, full_d = mean_out[src], mean_in[dst]
-    loo_s = leave_one_out_mean(mean_out, deg_out, src, x)
-    loo_d = leave_one_out_mean(mean_in, deg_in, dst, x)
     arr = lambda v: v.detach().cpu().numpy().astype(np.float64)
     norm = lambda v: arr(torch.linalg.vector_norm(v.double(), dim=1))
-    ds, dd = norm(full_s - loo_s), norm(full_d - loo_d)
-    ns, nd = arr(deg_out[src]), arr(deg_in[dst])
+    # Exact integer supports for the analytical bound, independent of FP32 accumulation.
+    train_edge = train["edge_index"]
+    ns = torch.bincount(train_edge[0], minlength=train["num_nodes"])[train_edge[0, probes]].numpy()
+    nd = torch.bincount(train_edge[1], minlength=train["num_nodes"])[train_edge[1, probes]].numpy()
     bound_s, bound_d = profile_bound(ns, width, metadata["clip"]), profile_bound(nd, width, metadata["clip"])
     z = net(*context[0], edge, x, context[1], False).cpu().numpy()
     # Compute support-only certificate before evaluating counterfactual embedding.
@@ -96,6 +96,10 @@ def audit(dataset, seed, per_bin=2000, device=None, root=ROOT):
     tolerance = 1e-3
     cert = rejection_certificate(r, beta_support, tau)
     guarded = rejection_certificate(r, beta_support, tau, numerical_margin=tolerance)
+    # Counterfactual computations are exclusively diagnostics, after certification.
+    loo_s = leave_one_out_mean(mean_out, deg_out, src, x)
+    loo_d = leave_one_out_mean(mean_in, deg_in, dst, x)
+    ds, dd = norm(full_s.double()-loo_s.double()), norm(full_d.double()-loo_d.double())
     loo = net(*context[0], edge, x, context[1], True).cpu().numpy()
     cached = FrozenDirectionalEncoder(net, context).encode(src, dst, x).cpu().numpy()
     d = ls * ds + ld * dd
@@ -127,7 +131,17 @@ def audit(dataset, seed, per_bin=2000, device=None, root=ROOT):
     nodes = nodes[(deg_out[nodes] > 0) & (deg_in[nodes] > 0)]
     distortion = pooling_distortion(arr(mean_out[nodes]), arr(mean_in[nodes]),
                                    arr(deg_out[nodes]), arr(deg_in[nodes]))
+    from .classifier import encoder_fingerprint
+    from .provenance import array_digest, split_digest
     result = dict(dataset=config["dataset"], seed=seed, fit_fingerprint=metadata["fit_fingerprint"],
+                  encoder_fingerprint=encoder_fingerprint(checkpoint),
+                  bank_row_digest=array_digest(train["row_id"][bank_rows].numpy()),
+                  calibration_digest=split_digest(cal), probe_row_digest=array_digest(train["row_id"][probes].numpy()),
+                  epsilon=1e-12, clip=metadata["clip"],
+                  numerical_margin_scope="heuristic diagnostic; not a certified floating-point error bound",
+                  profile_violations=int((np.maximum(ds-bound_s,dd-bound_d)>tolerance).sum()),
+                  embedding_violations=int((embedding_delta-d_support>tolerance).sum()),
+                  score_violations=int((score_delta-beta_support>tolerance).sum()),
                   scope="training probes excluded from bank; fixed weights/bank/threshold",
                   pooling_positive_support_endpoints=summarize_bin(np.ones(len(distortion), bool), distortion=distortion),
                   support_certified_count=int(cert["certified"].sum()),

@@ -173,8 +173,12 @@ def evaluate_seed(dataset, encoder, seed, root=ROOT, k=None, frr=None, bank_size
         for i, name in enumerate(metadata["unknown_classes"])]
     result["prediction_class_order"] = metadata["classes"] + ["Unknown"]
     # Bind results to the exact calibration and test rows/features as well as fitting data.
-    from .provenance import evaluation_manifest
-    result["provenance"] = evaluation_manifest(state)
+    from .provenance import evaluation_manifest, array_digest, file_digest
+    result["provenance"] = dict(evaluation_manifest(state),
+        effective_settings=settings, seed=seed, checkpoint_config=state["checkpoint"]["config"],
+        classifier_sha256=file_digest(classifier_path(dataset,encoder,seed,root)),
+        bank_row_digest=array_digest(graphs["train"]["row_id"][indices].numpy()),
+        calibration_source="val_thr", threshold=threshold, backend=bank[2], epsilon=1e-12)
     folder = evaluation_folder(dataset, encoder, settings, state["checkpoint"], root)
     write_json(folder / f"seed_{seed}.json", result)
     print(f"{dataset_name(dataset)} {encoder} seed {seed}: "
@@ -201,6 +205,12 @@ def summarize_evaluation(dataset, encoder, results, root=ROOT):
     # with the mean confusion matrix.
     if len({result["folder"] for result in results}) != 1:
         raise ValueError("Cannot summarize seeds evaluated with different settings or training budgets")
+    if len({r["seed"] for r in results}) != len(results):
+        raise ValueError("Duplicate model seeds in summary")
+    if len({r["fit_fingerprint"] for r in results}) != 1:
+        raise ValueError("Different training/selection data in summary")
+    if any(r.get("provenance",{}).get("split_digests") != results[0].get("provenance",{}).get("split_digests") for r in results):
+        raise ValueError("Different calibration/test data in summary")
     folder = results[0]["folder"]
     runs = pd.DataFrame([{m: r[m] for m in ["seed"] + SUMMARY_METRICS} for r in results]).set_index("seed")
     table = pd.concat([runs, runs.agg(["mean", "std"])])
