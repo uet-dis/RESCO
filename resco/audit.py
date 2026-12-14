@@ -8,7 +8,8 @@ import torch
 from .config import ROOT, default_device, load_config, write_json
 from .encoder import embed, leave_one_out_mean, training_profiles
 from .inference import FrozenDirectionalEncoder
-from .openset_data import load_data
+from .openset_data import load_fit_data
+from .theory import pooling_distortion, profile_bound, support_embedding_bound, support_score_bound, rejection_certificate
 from .rejector import calibrate, fit_bank, knn_distance, sample_bank
 from .training import load_model
 
@@ -56,7 +57,7 @@ def select_probes(train, context, per_bin, seed):
 def audit(dataset, seed, per_bin=2000, device=None, root=ROOT):
     device = device or default_device()
     config = load_config(dataset)
-    graphs, metadata = load_data(dataset, root)
+    graphs, metadata = load_fit_data(dataset, root, include_calibration=True)
     train, cal = graphs["train"], graphs["val_thr"]
     net, _, _ = load_model(dataset, "resco", seed, metadata, root, device)
     context = training_profiles(train, device)
@@ -86,19 +87,24 @@ def audit(dataset, seed, per_bin=2000, device=None, root=ROOT):
     norm = lambda v: arr(torch.linalg.vector_norm(v.double(), dim=1))
     ds, dd = norm(full_s - loo_s), norm(full_d - loo_d)
     ns, nd = arr(deg_out[src]), arr(deg_in[dst])
-    profile_bound = lambda n: np.where(n == 1, 10., 20. / np.maximum(n, 1)) * np.sqrt(width)
-    bound_s, bound_d = profile_bound(ns), profile_bound(nd)
+    bound_s, bound_d = profile_bound(ns, width, metadata["clip"]), profile_bound(nd, width, metadata["clip"])
     z = net(*context[0], edge, x, context[1], False).cpu().numpy()
+    # Compute support-only certificate before evaluating counterfactual embedding.
+    d_support = support_embedding_bound(ns, nd, width, ls, ld, metadata["clip"])
+    beta_support = support_score_bound(z, d_support)
+    r = knn_distance(bank, z, (k,))[:, 0]
+    tolerance = 1e-3
+    cert = rejection_certificate(r, beta_support, tau)
+    guarded = rejection_certificate(r, beta_support, tau, numerical_margin=tolerance)
     loo = net(*context[0], edge, x, context[1], True).cpu().numpy()
     cached = FrozenDirectionalEncoder(net, context).encode(src, dst, x).cpu().numpy()
     d = ls * ds + ld * dd
     embedding_delta = np.linalg.norm(z.astype(np.float64) - loo.astype(np.float64), axis=1)
     bound = score_bound(z.astype(np.float64), loo.astype(np.float64), d)
-    r, r_loo = (knn_distance(bank, v, (k,))[:, 0] for v in (z, loo))
+    r_loo = knn_distance(bank, loo, (k,))[:, 0]
     score_delta = np.abs(r - r_loo)
     # Finite precision is monitored, not treated as exact arithmetic.
-    tolerance = 1e-3
-    certified = np.abs(r - tau) > bound + tolerance
+    certified = rejection_certificate(r, np.minimum(2., bound), tau, numerical_margin=tolerance)["certified"]
     flips = (r > tau) != (r_loo > tau)
     role_asymmetry = (norm(mean_out[src] - mean_in[src]) + norm(mean_out[dst] - mean_in[dst])) / 2.
     rows = {}
@@ -109,9 +115,25 @@ def audit(dataset, seed, per_bin=2000, device=None, root=ROOT):
             profile_bound_excess=np.maximum(ds-bound_s, dd-bound_d),
             embedding_delta=embedding_delta, embedding_bound_excess=embedding_delta-d,
             score_delta=score_delta, score_bound=bound, score_bound_excess=score_delta-bound,
+            support_embedding_bound=d_support, support_embedding_bound_excess=embedding_delta-d_support,
+            support_score_bound=beta_support, support_score_bound_excess=score_delta-beta_support,
+            support_certified=cert["certified"], support_certified_guarded=guarded["certified"],
+            support_stable_acceptance=cert["stable_acceptance"], support_stable_rejection=cert["stable_rejection"],
+            support_certified_flip=cert["certified"] & flips,
+            support_guarded_flip=guarded["certified"] & flips,
             certified=certified, rejection_flip=flips, certified_flip=certified & flips,
             cache_error=np.linalg.norm(cached.astype(np.float64)-z.astype(np.float64), axis=1))
+    nodes = torch.unique(edge.flatten())
+    nodes = nodes[(deg_out[nodes] > 0) & (deg_in[nodes] > 0)]
+    distortion = pooling_distortion(arr(mean_out[nodes]), arr(mean_in[nodes]),
+                                   arr(deg_out[nodes]), arr(deg_in[nodes]))
     result = dict(dataset=config["dataset"], seed=seed, fit_fingerprint=metadata["fit_fingerprint"],
+                  scope="training probes excluded from bank; fixed weights/bank/threshold",
+                  pooling_positive_support_endpoints=summarize_bin(np.ones(len(distortion), bool), distortion=distortion),
+                  support_certified_count=int(cert["certified"].sum()),
+                  support_guarded_count=int(guarded["certified"].sum()),
+                  support_certified_flips=int((cert["certified"] & flips).sum()),
+                  support_guarded_flips=int((guarded["certified"] & flips).sum()),
                   probes=len(probes), bank_actual=len(bank_rows), k=k, alpha=settings["frr"], tau=tau,
                   l_out=ls, l_in=ld, numerical_margin_tolerance=tolerance, bins=rows)
     path = Path(root) / "outputs" / config["dataset"] / "resco" / "audit" / f"seed_{seed}.json"

@@ -375,13 +375,25 @@ def prepare(dataset, root=ROOT, force=False):
 
 
 def load_data(dataset, root=ROOT):
+    return load_splits(dataset, root, SPLITS)
+
+
+def load_fit_data(dataset, root=ROOT, include_calibration=False):
+    names = ("train", "val_sel", "val_thr") if include_calibration else ("train", "val_sel")
+    return load_splits(dataset, root, names)
+
+
+def load_splits(dataset, root, names):
+    """Read only requested tensors; verify the training/selection fingerprint."""
+    if not {"train", "val_sel"} <= set(names) or not set(names) <= set(SPLITS):
+        raise ValueError("Invalid prepared split selection")
     folder = data_folder(dataset, root)
     if not (folder / "dataset.json").exists():
         raise FileNotFoundError(f"Run `python main.py prepare --dataset {dataset_name(dataset)}` first")
     metadata = read_json(folder / "dataset.json")
     if metadata.get("schema_version") != 2:
         raise ValueError("Legacy prepared data: rerun prepare --force, then train --force")
-    graphs = {n: torch.load(folder / f"{n}.pt", map_location="cpu", weights_only=True) for n in SPLITS}
+    graphs = {n: torch.load(folder / f"{n}.pt", map_location="cpu", weights_only=True) for n in names}
     for name, graph in graphs.items():
         n = len(graph["y"])
         if graph["edge_index"].shape != (2, n) or graph["edge_attr"].shape != (n, metadata["F"]):
