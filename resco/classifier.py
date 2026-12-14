@@ -15,7 +15,7 @@ from sklearn.metrics import f1_score
 
 from .config import ROOT, load_config, read_json, write_json
 from .encoder import embed, training_profiles
-from .openset_data import load_data
+from .openset_data import load_fit_data
 from .training import load_model, model_path
 
 # CPU threads for the trees; the fitted forest is the same for any count (scikit-learn draws every tree's seed first).
@@ -93,7 +93,7 @@ def fit_classifier(dataset, encoder, seed, root=ROOT, device="cpu", data=None, c
     # checkpoint's encoder, refitted otherwise (the encoder itself is never retrained here).
     config = load_config(dataset)
     path = classifier_path(dataset, encoder, seed, root)
-    graphs, metadata = data or load_data(dataset, root)
+    graphs, metadata = data or load_fit_data(dataset, root)
     net, _, checkpoint = load_model(dataset, encoder, seed, metadata, root, device)
     fingerprint = encoder_fingerprint(checkpoint)
     if path.exists() and info_path(path).exists() and not force:

@@ -17,7 +17,7 @@ from resco.config import DATASETS, ROOT, dataset_name, default_device, load_conf
 from resco.encoder import ENCODERS, VARIANTS, Encoder, embed, leave_one_out_mean, profile_key, split_name, \
     training_profiles
 from resco.evaluation import HEADLINE, evaluate_seed, evaluation_state, print_table, summarize_evaluation
-from resco.openset_data import download_dataset, drop_conflicts, host_split, load_data, multilabel_rows, prepare, \
+from resco.openset_data import download_dataset, drop_conflicts, host_split, load_data, load_fit_data, multilabel_rows, prepare, \
     sample_classes, split
 from resco.rejector import THRESHOLD_RULES, calibrate, decide, fit_bank, knn_distance, logit_ood_scores, sample_bank
 from resco.training import download_models, model_config, same_settings, set_seed, train_pair, train_seed
@@ -267,7 +267,7 @@ def main():
     summaries = []
     for name in datasets:
         # Data and training profiles are loaded once per dataset and shared by all seeds.
-        data = load_data(name, args.root)
+        data = load_fit_data(name, args.root) if args.step == "train" else load_data(name, args.root)
         seeds = args.seeds or load_config(name)["training"]["seeds"]
         contexts = {}
         for encoder in encoders:

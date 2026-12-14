@@ -97,7 +97,7 @@ def metrics(known_scores, unknown_scores, known_pred, unknown_pred, known_y, thr
 
 # Evaluation
 
-def evaluation_state(dataset, encoder, seed, root=ROOT, device=None, data=None, context=None):
+def evaluation_state(dataset, encoder, seed, root=ROOT, device=None, data=None, context=None, include_logits=False):
     # Load one model and embed every evaluation split once.
     device = device or default_device()
     config = load_config(dataset)
@@ -108,7 +108,7 @@ def evaluation_state(dataset, encoder, seed, root=ROOT, device=None, data=None, 
     batch = config["training"]["batch_size"]
     z = {n: embed(net, graphs[n], context, batch, device) for n in EVAL_SPLITS}
     # The extra-trees label of an accepted flow; the head logits serve MSP and energy only.
-    logits = {n: head_logits(head, value, batch, device) for n, value in z.items()}
+    logits = ({n: head_logits(head, value, batch, device) for n, value in z.items()} if include_logits else None)
     path = classifier_path(dataset, encoder, seed, root)
     if not path.exists():
         raise FileNotFoundError(f"{path} not found; run `python main.py train` (it fits the label)")
@@ -168,6 +168,10 @@ def evaluate_seed(dataset, encoder, seed, root=ROOT, k=None, frr=None, bank_size
         held_out_recall=[dict(class_name=name, support=int((unknown_id == i).sum()),
                               recall=float((unknown_final[unknown_id == i] == metadata["K"]).mean()))
                          for i, name in enumerate(metadata["unknown_classes"])])
+    result["held_out_confusion"] = [
+        dict(class_name=name, counts=np.bincount(unknown_final[unknown_id == i], minlength=metadata["K"]+1))
+        for i, name in enumerate(metadata["unknown_classes"])]
+    result["prediction_class_order"] = metadata["classes"] + ["Unknown"]
     folder = evaluation_folder(dataset, encoder, settings, state["checkpoint"], root)
     write_json(folder / f"seed_{seed}.json", result)
     print(f"{dataset_name(dataset)} {encoder} seed {seed}: "

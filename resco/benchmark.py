@@ -13,7 +13,8 @@ import torch
 from .config import ROOT, default_device, load_config, write_json
 from .classifier import classify
 from .encoder import training_profiles
-from .inference import FrozenRESCO
+from .inference import FrozenRESCO, FrozenDirectionalEncoder
+from .theory import cache_payload_bytes, cache_break_even
 from .openset_data import load_data
 from .rejector import knn_distance
 from .training import load_model
@@ -80,6 +81,28 @@ def benchmark(dataset, seed, root=ROOT, device=None, n=1000, batch_size=256, rep
             cache_flips.extend(y1!=y2)
             reject_flips.extend((a>state.tau)!=(b>state.tau))
     batch_probe=order[:min(batch_size,N)]
+    # Compare identical prepared batches; synchronize CUDA for encoder-only timings.
+    def sync():
+        if str(device).startswith("cuda"):
+            torch.cuda.synchronize(device)
+    probe_e = torch.as_tensor(edge[:,batch_probe], device=device)
+    probe_x = torch.as_tensor(x[batch_probe], device=device)
+    def timed(call):
+        sync()
+        start = time.perf_counter()
+        result = call()
+        sync()
+        return time.perf_counter()-start, result
+    build, cache = timed(lambda: FrozenDirectionalEncoder(net, context))
+    def full_encode():
+        return net(*context[0], probe_e, probe_x, context[1], False)
+    def cached_encode():
+        return cache.encode(probe_e[0], probe_e[1], probe_x)
+    with torch.no_grad():
+        full_encode(); cached_encode()
+        uncached = float(np.mean([timed(full_encode)[0] for _ in range(repeats)]))/len(batch_probe)
+        cached_cost = float(np.mean([timed(cached_encode)[0] for _ in range(repeats)]))/len(batch_probe)
+    payload = cache_payload_bytes(len(meta["node_map"]), net.fc_edge.out_features, cache.src.element_size())
     times=[]
     for _ in range(repeats):
         start=time.perf_counter()
@@ -88,6 +111,10 @@ def benchmark(dataset, seed, root=ROOT, device=None, n=1000, batch_size=256, rep
     result=dict(dataset=config["dataset"],seed=seed,device=str(device),fit_fingerprint=meta["fit_fingerprint"],
                 n=N,batch_size=len(batch_probe),scope="scaled features and integer endpoints to labels",
                 tau=state.tau,single=quantiles(latency),batch=quantiles(times),
+                encoder_only=dict(cache_build_seconds=build, uncached_seconds_per_flow=uncached,
+                                  cached_seconds_per_flow=cached_cost, cache_role_payload_bytes=payload,
+                                  batch_size=len(batch_probe),
+                                  break_even_flows=cache_break_even(build,uncached,cached_cost)),
                 batch_flows_per_second=float(len(batch_probe)/np.mean(times)),
                 full_batch_flows_per_second=float(N/batch_seconds),
                 single_batch_label_agreement=float((~flips).mean()),single_batch_max_score_error=float(err.max()),

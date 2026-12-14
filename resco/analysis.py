@@ -8,7 +8,7 @@ import torch
 from sklearn.metrics import f1_score
 
 from .config import DATASETS, ROOT, dataset_name, load_config
-from .encoder import embed
+from .encoder import embed, head_logits
 from .evaluation import evaluation_state, print_table, ranking_metrics
 from .rejector import calibrate, decide, fit_bank, knn_distance, logit_ood_scores, sample_bank
 
@@ -81,7 +81,11 @@ def analyze_seed(dataset, encoder, seed, root=ROOT, state=None, data=None, conte
                                       **analysis_metrics(scores, "val_thr", state, frr, rule, ranking)))
         del bank
     logit_rows = []
-    methods = {m: {n: logit_ood_scores(v)[m] for n, v in state["logits"].items()} for m in ("msp", "energy")}
+    logits = state["logits"]
+    if logits is None:
+        logits = {n: head_logits(state["head"], z, config["training"]["batch_size"], state["device"])
+                  for n,z in state["z"].items()}
+    methods = {m: {n: logit_ood_scores(v)[m] for n, v in logits.items()} for m in ("msp", "energy")}
     for method, scores in methods.items():
         ranking = ranking_metrics(scores["test_known"], scores["test_unknown"], known_y, metadata["benign_id"])
         for frr in grid["frr_values"]:

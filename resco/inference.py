@@ -6,9 +6,9 @@ import torch
 from torch.nn import functional as F
 
 from .classifier import classify, classifier_path, encoder_fingerprint, load_classifier
-from .config import ROOT, default_device, load_config, read_json
+from .config import ROOT, default_device, load_config
 from .encoder import embed, training_profiles
-from .openset_data import apply_scaler, data_folder, safe_cast, fit_fingerprint
+from .openset_data import apply_scaler, safe_cast, load_fit_data
 from .rejector import calibrate, fit_bank, knn_distance, sample_bank
 from .training import load_model
 
@@ -54,14 +54,7 @@ class FrozenRESCO:
     def from_dataset(cls, dataset, seed=1, root=ROOT, device=None, backend=None):
         device = device or default_device()
         config = load_config(dataset)
-        folder = data_folder(dataset, root)
-        metadata = read_json(folder / "dataset.json")
-        if metadata.get("schema_version") != 2:
-            raise ValueError("Run prepare --force and train --force with schema v2")
-        graphs = {name: torch.load(folder / f"{name}.pt", map_location="cpu", weights_only=True)
-                  for name in ("train", "val_sel", "val_thr")}
-        if fit_fingerprint(graphs, metadata) != metadata.get("fit_fingerprint"):
-            raise ValueError("Prepared training/selection data do not match the manifest")
+        graphs, metadata = load_fit_data(dataset, root, include_calibration=True)
         train, cal = graphs["train"], graphs["val_thr"]
         net, _, checkpoint = load_model(dataset, "resco", seed, metadata, root, device)
         context = training_profiles(train, device)

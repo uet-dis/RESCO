@@ -12,7 +12,7 @@ from torch import nn
 
 from .config import DATASETS, ROOT, dataset_name, default_device, load_config
 from .encoder import ENCODERS, Encoder, Head, training_profiles
-from .openset_data import fetch, load_data
+from .openset_data import fetch, load_fit_data
 
 MODELS_URL = "https://github.com/uet-dis/RESCO/releases/latest/download/models.zip"
 
@@ -133,7 +133,7 @@ def same_settings(stored, current):
 def train_seed(dataset, encoder, seed, root=ROOT, epochs=None, patience=None, force=False, log_every=10,
                device=None, context=None, models=None, data=None):
     config = load_config(dataset)
-    graphs, metadata = data or load_data(dataset, root)
+    graphs, metadata = data or load_fit_data(dataset, root)
     stored = model_config(config, encoder, seed, metadata, epochs, patience)
     path = model_path(dataset, encoder, seed, root)
     label = f"{config['dataset']} {encoder} seed {seed}"
