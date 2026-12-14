@@ -1,4 +1,5 @@
 # RESCO: Self-Excluded Contextual Learning for Query-Independent and Cacheable Open-Set Network Intrusion Detection
+Khoi T. Nguyen , Hanh P. Du , Hai H. Le , Hung V. Tong , and Hoa N. Nguyen
 
 This repository provides the reference implementation of **RESCO — Role-aware Encoding with Self-exclusion for Cacheable Open-set Inference**.
 
@@ -152,10 +153,6 @@ python -m resco.audit --dataset NF-UNSW-NB15-v2 --seed 1 --device cpu
 
 The audit samples training probes across minimum directional-support bins, excludes them from the reference bank, recalibrates on known validation flows, and holds the encoder/bank/threshold fixed. It reports role asymmetry, profile and embedding perturbations, rejection-score bounds, certified margins, observed rejection flips, and cache agreement. This is a diagnostic, not a new model or a held-out performance estimate. Audit JSON is saved under `outputs/<dataset>/resco/audit/`. Run on all four datasets and all five seeds for the paper.
 
-## Citation
-
-The citation will be added on publication.
-
 ## Additional protocol checks
 
 Run `python -m resco.verify --dataset NF-UNSW-NB15-v2` after preparation; the report records split row/feature digests, coverage, class counts, versions and commit. This is an integrity check, not proof of historical test-independent tuning. The `duplicate` partition assigns feature-identical groups intact across all four known splits; held-out-containing groups go to test. The CIC `temporal` partition retains timestamps for the within-class split only, holds ties together, and excludes timestamps from features/conflict matching. Verify date interpretation against the original capture before using its results. These stricter implementations may differ from the legacy manuscript's protocols; report achieved counts and rerun.
@@ -179,3 +176,7 @@ python -m resco.benchmark --dataset NF-UNSW-NB15-v2 --seed 1 --device cpu --n 10
 The fallback is an experimental variant, not the main RESCO model: route to flow-only when either required profile is absent; calibrate each route on known calibration data (pooled model-specific threshold if fewer than 100 rows). Report route coverage and FRRs; do not promote the variant based on test metrics. Centered scores are used for the pooled ranking metrics and should not be interpreted as calibrated probabilities. The benchmark reports prepared-input-to-label timing and tests batch/permutation agreement. It does not reproduce the manuscript's raw-to-label timings or measure memory; those measurements still require a hardware-specific script and original artifacts.
 
 CPU CI includes a synthetic integration test covering model fitting, evaluation, the raw baseline, support-aware fallback, and standalone inference after removal of test tensors. The prepared-flow benchmark also compares cached and uncached encodings with a common bank and threshold. These are implementation checks, not evidence of detection performance on the four benchmark datasets.
+
+## Citation
+
+The citation will be added on publication.
