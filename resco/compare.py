@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from .classifier import classify, fit_extra_trees
+from .encoder import training_profiles, leave_one_out_mean
 from .config import ROOT, default_device, load_config, write_json
 import torch
 from .evaluation import EVAL_SPLITS, build_bank, evaluation_state, metrics
@@ -29,6 +30,41 @@ def raw_outputs(graphs, metadata, seed, settings, backend):
         scores[name] = knn_distance(bank, z, (settings["k"],))[:, 0]
         preds[name] = classify(model, z)
     return scores, preds
+
+
+def direct_profiles(graph, context, batch_size, self_exclusion=False, indices=None):
+    """Concatenate source mean, flow, destination mean; no learned projection."""
+    means, degrees = context
+    if indices is None:
+        indices = np.arange(len(graph["y"]))
+    chunks = []
+    for start in range(0, len(indices), batch_size):
+        idx = torch.as_tensor(indices[start:start+batch_size], dtype=torch.long)
+        src, dst = graph["edge_index"][:,idx]
+        x = graph["edge_attr"][idx]
+        if self_exclusion:
+            a = leave_one_out_mean(means[1],degrees[1],src,x)
+            b = leave_one_out_mean(means[0],degrees[0],dst,x)
+        else:
+            a,b = means[1][src],means[0][dst]
+        chunks.append(torch.cat([a,x,b],dim=1).numpy())
+    return np.concatenate(chunks)
+
+
+def direct_outputs(graphs, metadata, seed, settings, backend, batch_size):
+    train = graphs["train"]
+    context = training_profiles(train,"cpu")
+    y = train["y"].numpy()
+    z = direct_profiles(train,context,batch_size,True)
+    model = fit_extra_trees(z,y,metadata["K"],seed)
+    bank = fit_bank(z[sample_bank(y,settings["bank_size"],seed)],backend)
+    del z
+    scores,preds = {},{}
+    for name in EVAL_SPLITS:
+        z = direct_profiles(graphs[name],context,batch_size)
+        scores[name] = knn_distance(bank,z,(settings["k"],))[:,0]
+        preds[name] = classify(model,z)
+    return scores,preds
 
 
 def encoded_outputs(dataset, encoder, seed, root, device, data, settings):
@@ -78,6 +114,10 @@ def run(dataset, seed, method, root=ROOT, device=None):
     route_info = None
     if method == "raw":
         scores, preds = raw_outputs(graphs, metadata, seed, settings, "cpu" if str(device) == "cpu" else None)
+    elif method == "direct":
+        scores, preds = direct_outputs(graphs, metadata, seed, settings,
+                                       "cpu" if str(device) == "cpu" else None,
+                                       config["training"]["batch_size"])
     elif method == "fallback":
         ctx = encoded_outputs(dataset, "resco", seed, root, device, data, settings)
         flo = encoded_outputs(dataset, "flow-only", seed, root, device, data, settings)
@@ -108,7 +148,7 @@ if __name__ == "__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--dataset",required=True)
     p.add_argument("--seed",type=int,default=1)
-    p.add_argument("--method",choices=["raw","fallback"],required=True)
+    p.add_argument("--method",choices=["raw","direct","fallback"],required=True)
     p.add_argument("--device",default=None)
     p.add_argument("--root",type=Path,default=ROOT)
     a=p.parse_args()

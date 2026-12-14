@@ -57,9 +57,9 @@ class ProtocolTests(unittest.TestCase):
             temporal_split(bad,cfg)
 
     def test_temporal_missing_selection_class(self):
-        # A 10-row tie straddles the 85% boundary and goes wholly to calibration.
+        # A 12-row tie straddles the 85% boundary and goes wholly to calibration.
         times = pd.date_range("2020-01-01", periods=100, freq="min").astype(str).tolist()
-        a = times[:80] + [times[80]]*10 + times[90:]
+        a = times[:80] + [times[80]]*12 + times[92:]
         raw = pd.DataFrame(dict(IPV4_SRC_ADDR=["a"]*220, IPV4_DST_ADDR=["b"]*220,
                                 Attack=["Benign"]*100+["A"]*100+["U"]*20,
                                 row_id=np.arange(220), x=np.arange(220,dtype=float),

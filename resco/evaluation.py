@@ -172,6 +172,9 @@ def evaluate_seed(dataset, encoder, seed, root=ROOT, k=None, frr=None, bank_size
         dict(class_name=name, counts=np.bincount(unknown_final[unknown_id == i], minlength=metadata["K"]+1))
         for i, name in enumerate(metadata["unknown_classes"])]
     result["prediction_class_order"] = metadata["classes"] + ["Unknown"]
+    # Bind results to the exact calibration and test rows/features as well as fitting data.
+    from .provenance import evaluation_manifest
+    result["provenance"] = evaluation_manifest(state)
     folder = evaluation_folder(dataset, encoder, settings, state["checkpoint"], root)
     write_json(folder / f"seed_{seed}.json", result)
     print(f"{dataset_name(dataset)} {encoder} seed {seed}: "
