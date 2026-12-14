@@ -8,6 +8,8 @@ import pandas as pd
 import torch
 
 from resco.classifier import fit_classifier
+from resco.audit import audit
+from resco.classifier_comparison import run as compare_classifiers
 from resco.compare import run
 from resco.config import load_config
 from resco.evaluation import evaluate_seed
@@ -50,13 +52,20 @@ class PipelineTest(unittest.TestCase):
             save_data(dataset,graphs,meta,root)
             out=evaluate_seed(dataset,"resco",1,root)
             raw=run(dataset,1,"raw",root,"cpu")
+            direct=run(dataset,1,"direct",root,"cpu")
             fallback=run(dataset,1,"fallback",root,"cpu")
-            for result in (out,raw,fallback):
+            for result in (out,raw,direct,fallback):
                 self.assertTrue(0 <= result["kp1_all"] <= 1)
                 self.assertTrue(0 <= result["calibration_frr"] <= 1)
             folder=data_folder(dataset,root)
             (folder/"test_known.pt").unlink()
             (folder/"test_unknown.pt").unlink()
+            diagnostic=audit(dataset,1,per_bin=3,device="cpu",root=root)
+            self.assertGreater(diagnostic["probes"],0)
+            self.assertEqual(diagnostic["support_guarded_flips"],0)
+            comparison=compare_classifiers(dataset,1,root,"cpu")
+            self.assertEqual(comparison["training_head"]["name"],"MLP training head")
+            self.assertEqual(comparison["downstream"][0]["name"],"ET")
             state=FrozenRESCO.from_dataset(dataset,1,root,"cpu","cpu")
             known=parts["test_known"].iloc[0]
             q=[known.x,known.y]

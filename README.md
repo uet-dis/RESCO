@@ -198,6 +198,16 @@ The direct control concatenates the two directional means and the flow features,
 
 The repository does not include the original external-baseline scripts (EFC, CLOSR, ARPL, OpenMax and E-GraphSAGE), every downstream-classifier comparison, or the original HNSW/runtime artifacts. Recover those scripts, settings and outputs to verify the corresponding manuscript tables; in particular, the historical EFC temporal threshold and HNSW calibration/decision definition remain unverified. New implementation checks cannot establish the provenance of historical paper numbers. No benchmark results are synthesized or substituted by this code revision.
 
+The selection-only classifier report can be generated with:
+
+```bash
+python -m resco.classifier_comparison --dataset NF-UNSW-NB15-v2 --seed 1
+```
+
+It evaluates the training MLP head separately from ET on E_sel without loading test tensors. For DNN/CNN/XGBoost/LightGBM/CatBoost, `--artifacts` optionally reads original per-classifier JSON manifests and NPZ files containing row_id and prediction arrays, bound to the selection digest, encoder fingerprint and original training configuration. Missing models are explicitly reported, never assigned fabricated values.
+
+`resco.baseline_artifacts` is an optional adapter for recovered external-baseline scalar scores and candidate labels. It requires a manifest with the dataset, seed, method, classes, fit fingerprint, three split digests, score direction and original training configuration, plus `val_thr.npz`, `test_known.npz` and `test_unknown.npz` containing aligned row_id, score and prediction arrays. Specify `--mode original` (requires original_tau and original_tau_source) or `--mode recalibrated` (known E_thr quantile) explicitly, and supply `--output`. The adapter does not reproduce the missing baseline training algorithms or retroactively establish provenance.
+
 ## Citation
 
 The citation will be added on publication.
