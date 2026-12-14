@@ -11,6 +11,11 @@ from resco.classifier import fit_classifier
 from resco.audit import audit
 from resco.classifier_comparison import run as compare_classifiers
 from resco.compare import run
+from resco.benchmark import benchmark
+from resco.hnsw import run as compare_hnsw
+from resco.baseline_artifacts import evaluate as evaluate_artifact
+from resco.provenance import split_digest
+from resco.config import write_json
 from resco.config import load_config
 from resco.evaluation import evaluate_seed
 from resco.inference import FrozenRESCO
@@ -57,6 +62,33 @@ class PipelineTest(unittest.TestCase):
             for result in (out,raw,direct,fallback):
                 self.assertTrue(0 <= result["kp1_all"] <= 1)
                 self.assertTrue(0 <= result["calibration_frr"] <= 1)
+            timing=benchmark(dataset,1,root,"cpu",n=3,batch_size=2,repeats=2)
+            self.assertGreater(timing["encoder_only"]["cache_role_payload_bytes"],0)
+            approx=compare_hnsw(dataset,1,root,"cpu",links=8,ef_search=32,ef_construction=40)
+            fixed=approx["comparisons"]["fixed_exact_threshold"]
+            self.assertEqual(fixed["metrics"]["tau"],approx["exact"]["tau"])
+            for a in fixed["agreement"].values():
+                self.assertEqual(a["rejection_agreement"],a["final_label_agreement"])
+            # A toy scalar rejector artifact; not an implementation or result of EFC.
+            directory=root/"toy_artifact"
+            directory.mkdir()
+            names=("val_thr","test_known","test_unknown")
+            manifest=dict(dataset=dataset,classes=meta["classes"],fit_fingerprint=meta["fit_fingerprint"],
+                          split_digests={n:split_digest(graphs[n]) for n in names},
+                          method="synthetic_scalar",seed=1,score_direction="higher_is_unknown",
+                          training_config={"toy":True},original_tau=.5,original_tau_source="synthetic")
+            write_json(directory/"manifest.json",manifest)
+            for n in names:
+                g=graphs[n]
+                np.savez(directory/f"{n}.npz",row_id=g["row_id"].numpy(),
+                         score=np.linspace(0.,1.,len(g["y"])),prediction=np.zeros(len(g["y"]),dtype=int))
+            for mode in ("original","recalibrated"):
+                report=evaluate_artifact(dataset,directory,root,mode)
+                self.assertEqual(report["calibration_mode"],mode)
+            manifest["fit_fingerprint"]="wrong"
+            write_json(directory/"manifest.json",manifest)
+            with self.assertRaises(ValueError):
+                evaluate_artifact(dataset,directory,root,"original")
             folder=data_folder(dataset,root)
             (folder/"test_known.pt").unlink()
             (folder/"test_unknown.pt").unlink()
@@ -66,6 +98,9 @@ class PipelineTest(unittest.TestCase):
             comparison=compare_classifiers(dataset,1,root,"cpu")
             self.assertEqual(comparison["training_head"]["name"],"MLP training head")
             self.assertEqual(comparison["downstream"][0]["name"],"ET")
+            (folder/"val_thr.pt").unlink()
+            self.assertEqual(compare_classifiers(dataset,1,root,"cpu")["training_head"],comparison["training_head"])
+            torch.save(graphs["val_thr"],folder/"val_thr.pt")
             state=FrozenRESCO.from_dataset(dataset,1,root,"cpu","cpu")
             self.assertEqual(len(state.predict_batch([],[],[])[0]),0)
             with self.assertRaises(ValueError):

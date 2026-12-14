@@ -47,6 +47,8 @@ def evaluation_manifest(state):
     import pandas
     return dict(commit=commit,dirty=dirty,config=state["config"],
                 encoder_fingerprint=encoder_fingerprint(state["checkpoint"]),
+                head_digest={name:array_digest(t.cpu().numpy()) for name,t in sorted(state["head"].state_dict().items())},
+                preparation_config=state["metadata"].get("preparation_config"),
                 fit_fingerprint=state["metadata"]["fit_fingerprint"],
                 split_digests={n:split_digest(state["graphs"][n])
                                for n in ("val_thr","test_known","test_unknown")},

@@ -33,7 +33,9 @@ def summarize_bin(mask, **values):
 def select_probes(train, context, per_bin, seed):
     """Sample without removing the last reference candidate of any known class."""
     edge = train["edge_index"].numpy()
-    deg_in, deg_out = (d.cpu().numpy() for d in context[1])
+    # Count in int64 rather than infer support from production FP32 degree tensors.
+    deg_out = np.bincount(edge[0], minlength=train["num_nodes"])
+    deg_in = np.bincount(edge[1], minlength=train["num_nodes"])
     support = np.minimum(deg_out[edge[0]], deg_in[edge[1]])
     labels = train["y"].numpy()
     protected = np.unique(labels, return_index=True)[1]

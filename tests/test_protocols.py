@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 
 from resco.protocols import grouped_split, temporal_split
-from resco.openset_data import build_graphs, fit_scaler, host_split, validation_halves, validate_host_parts
+from resco.openset_data import build_graphs, fit_scaler, host_split, validation_halves, validate_host_parts, drop_conflicts, multilabel_rows
 from resco.verify import validate
 
 
@@ -15,6 +15,18 @@ class ProtocolTests(unittest.TestCase):
              x=np.arange(n,dtype=float), Timestamp=pd.date_range("2020-01-01",periods=n,freq="min").astype(str)))
         self.cfg=dict(dataset="toy",data=dict(held_out=["U"],timestamp_dayfirst=False),
                       split=dict(train=.8,validation=.1,test=.1,selection_share=.5,seed=42))
+
+    def test_conflict_filter_training_only(self):
+        raw=self.raw.iloc[:5].copy()
+        raw["Attack"]=["A","A","Benign","A","A"]
+        raw["x"]=[1.,1.,1.,2.,2.]
+        retained=drop_conflicts(raw)
+        self.assertEqual(retained.row_id.tolist(),[3,4])
+        self.assertEqual(len(multilabel_rows(raw.iloc[:0])),0)
+        # A conflicting record elsewhere cannot change a fixed training subset.
+        train=raw.iloc[[0,1,3,4]].copy()
+        np.testing.assert_array_equal(drop_conflicts(train).row_id,train.row_id)
+        self.assertEqual(len(drop_conflicts(train)),4)
 
     def test_grouped(self):
         # Held-out duplicate must move known counterpart to test as well.

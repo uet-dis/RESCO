@@ -415,6 +415,7 @@ def prepare(dataset, root=ROOT, force=False):
     graphs, metadata = build_graphs(parts, fit_scaler(parts["train"], features), features,
                                     config["split"]["clip"])
     metadata["protocol"] = protocol
+    metadata["preparation_config"] = {k: config[k] for k in ("data", "split")}
     metadata["selection_present_only"] = bool(config["data"].get("selection_present_only", False))
     if host_manifest is not None:
         metadata["host_manifest"] = host_manifest
@@ -444,7 +445,12 @@ def load_splits(dataset, root, names):
     metadata = read_json(folder / "dataset.json")
     if metadata.get("schema_version") != 2:
         raise ValueError("Legacy prepared data: rerun prepare --force, then train --force")
-    expected_policy = bool(load_config(dataset)["data"].get("selection_present_only", False))
+    config = load_config(dataset)
+    expected = {k: config[k] for k in ("data", "split")}
+    if "preparation_config" in metadata and metadata["preparation_config"] != expected:
+        raise ValueError("Prepared split settings differ from configuration; archive artifacts before preparing again")
+    # Older schema-v2 artifacts remain readable, but lack this historical config check.
+    expected_policy = bool(config["data"].get("selection_present_only", False))
     if bool(metadata.get("selection_present_only", False)) != expected_policy:
         raise ValueError("Selection policy changed: prepare --force, then train --force")
     graphs = {n: torch.load(folder / f"{n}.pt", map_location="cpu", weights_only=True) for n in names}

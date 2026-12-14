@@ -210,6 +210,8 @@ It evaluates the training MLP head separately from ET on E_sel without loading t
 
 See [method-to-code mapping](docs/method_mapping.md) and the empty [paper result provenance template](docs/paper_results_manifest.csv). Populate the latter with recovered artifacts; the template does not establish reproduction. The strict input checks, audit diagnostics and provenance fields do not change the primary encoder or its configured hyperparameters.
 
+New preparations record the effective data and split settings; reuse with changed settings is refused. Older schema-v2 artifacts without this field remain readable but their preparation settings must be verified from original manifests. Synthetic integration checks exercise HNSW, the encoder benchmark, scalar-artifact validation and fitting without test tensors; none of those checks establish historical benchmark values.
+
 ## Citation
 
 The citation will be added on publication.
