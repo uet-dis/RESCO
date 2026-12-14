@@ -13,7 +13,7 @@ import torch
 from .config import ROOT, default_device, load_config, write_json
 from .classifier import classify
 from .encoder import training_profiles
-from .inference import FrozenDEPO
+from .inference import FrozenRESCO
 from .openset_data import load_data
 from .rejector import knn_distance
 from .training import load_model
@@ -28,7 +28,7 @@ def benchmark(dataset, seed, root=ROOT, device=None, n=1000, batch_size=256, rep
     device = device or default_device()
     config = load_config(dataset)
     graphs, meta = load_data(dataset, root)
-    state = FrozenDEPO.from_dataset(dataset,seed,root,device)
+    state = FrozenRESCO.from_dataset(dataset,seed,root,device)
     # Stratified test probe (known/unknown); no tuning or threshold updates.
     rng = np.random.default_rng(seed)
     rows=[]
@@ -61,7 +61,7 @@ def benchmark(dataset, seed, root=ROOT, device=None, n=1000, batch_size=256, rep
     err=np.abs(score-np.asarray(single_scores))
     flips=pred!=np.asarray(single_labels)
     # Isolate cache arithmetic: compare both encoders with the same fixed bank and threshold.
-    net, _, _ = load_model(dataset, "depo", seed, meta, root, device)
+    net, _, _ = load_model(dataset, "resco", seed, meta, root, device)
     context = training_profiles(graphs["train"], device)
     emb_error, score_error, cache_flips, reject_flips = [], [], [], []
     with torch.no_grad():
@@ -98,7 +98,7 @@ def benchmark(dataset, seed, root=ROOT, device=None, n=1000, batch_size=256, rep
                 cached_uncached_max_score_error=float(np.max(score_error)),
                 cached_uncached_label_agreement=float(1-np.mean(cache_flips)),
                 cached_uncached_rejection_flips=int(np.sum(reject_flips)))
-    path=Path(root)/"outputs"/config["dataset"]/"depo"/"benchmark"/f"seed_{seed}-{str(device).replace(':','_')}.json"
+    path=Path(root)/"outputs"/config["dataset"]/"resco"/"benchmark"/f"seed_{seed}-{str(device).replace(':','_')}.json"
     write_json(path,result)
     print(path)
     return result

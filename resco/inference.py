@@ -1,4 +1,4 @@
-"""Frozen, query-only inference for the main DEPO encoder (internal name depo)."""
+"""Frozen, query-only inference for the main RESCO encoder (internal name resco)."""
 from pathlib import Path
 
 import numpy as np
@@ -17,7 +17,7 @@ class FrozenDirectionalEncoder:
     """Cache projected profile branches, including the learned bias for missing roles."""
     @torch.no_grad()
     def __init__(self, encoder, context):
-        if encoder.name != "depo" or encoder.extras or encoder.training:
+        if encoder.name != "resco" or encoder.extras or encoder.training:
             raise ValueError("Expected the main mean-profile encoder in eval mode")
         mean_in, mean_out = context[0]
         width = encoder.n_features
@@ -38,7 +38,7 @@ class FrozenDirectionalEncoder:
         return self.src[src] + F.linear(x, self.wx, self.bias) + self.dst[dst]
 
 
-class FrozenDEPO:
+class FrozenRESCO:
     """Frozen in-memory state; no test graph, query-derived fitting or online updates."""
     def __init__(self, cache, metadata, classifier, bank, k, tau):
         self.cache, self.classifier, self.bank = cache, classifier, bank
@@ -63,13 +63,13 @@ class FrozenDEPO:
         if fit_fingerprint(graphs, metadata) != metadata.get("fit_fingerprint"):
             raise ValueError("Prepared training/selection data do not match the manifest")
         train, cal = graphs["train"], graphs["val_thr"]
-        net, _, checkpoint = load_model(dataset, "depo", seed, metadata, root, device)
+        net, _, checkpoint = load_model(dataset, "resco", seed, metadata, root, device)
         context = training_profiles(train, device)
         cache = FrozenDirectionalEncoder(net, context)
-        model = load_classifier(classifier_path(dataset, "depo", seed, root), encoder_fingerprint(checkpoint))
+        model = load_classifier(classifier_path(dataset, "resco", seed, root), encoder_fingerprint(checkpoint))
         settings = config["rejection"]
         if settings["threshold_rule"] != "global":
-            raise ValueError("FrozenDEPO currently supports global calibration only")
+            raise ValueError("FrozenRESCO currently supports global calibration only")
         indices = sample_bank(train["y"].numpy(), settings["bank_size"], seed)
         batch = config["training"]["batch_size"]
         bank = fit_bank(embed(net, train, context, batch, device, indices, True),

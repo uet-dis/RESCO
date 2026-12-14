@@ -7,14 +7,14 @@ import numpy as np
 import pandas as pd
 import torch
 
-from depo.classifier import fit_classifier
-from depo.compare import run
-from depo.config import load_config
-from depo.evaluation import evaluate_seed
-from depo.inference import FrozenDEPO
-from depo.openset_data import build_graphs, fit_scaler, save_data, data_folder
-from depo.training import train_seed
-from depo.verify import validate
+from resco.classifier import fit_classifier
+from resco.compare import run
+from resco.config import load_config
+from resco.evaluation import evaluate_seed
+from resco.inference import FrozenRESCO
+from resco.openset_data import build_graphs, fit_scaler, save_data, data_folder
+from resco.training import train_seed
+from resco.verify import validate
 
 
 class PipelineTest(unittest.TestCase):
@@ -40,10 +40,10 @@ class PipelineTest(unittest.TestCase):
             save_data(dataset,graphs,meta,root)
             validate(graphs,meta)
             torch.manual_seed(42)
-            for encoder in ("depo","flow-only"):
+            for encoder in ("resco","flow-only"):
                 train_seed(dataset,encoder,1,root,epochs=2,patience=1,device="cpu",data=(graphs,meta))
                 fit_classifier(dataset,encoder,1,root,"cpu",data=(graphs,meta))
-            out=evaluate_seed(dataset,"depo",1,root)
+            out=evaluate_seed(dataset,"resco",1,root)
             raw=run(dataset,1,"raw",root,"cpu")
             fallback=run(dataset,1,"fallback",root,"cpu")
             for result in (out,raw,fallback):
@@ -52,7 +52,7 @@ class PipelineTest(unittest.TestCase):
             folder=data_folder(dataset,root)
             (folder/"test_known.pt").unlink()
             (folder/"test_unknown.pt").unlink()
-            state=FrozenDEPO.from_dataset(dataset,1,root,"cpu","cpu")
+            state=FrozenRESCO.from_dataset(dataset,1,root,"cpu","cpu")
             known=parts["test_known"].iloc[0]
             q=[known.x,known.y]
             label,score=state.predict_one(known.IPV4_SRC_ADDR,known.IPV4_DST_ADDR,q)

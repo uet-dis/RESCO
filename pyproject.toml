@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "depo-nids"
+name = "resco-nids"
 version = "0.1.0"
-description = "DEPO: Directional Endpoint Profiling for Query-Independent Open-Set Network Intrusion Detection"
+description = "RESCO: Self-Excluded Contextual Learning for Query-Independent and Cacheable Open-Set Network Intrusion Detection"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "torch==2.11.0",
@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [tool.setuptools]
-packages = ["depo"]
+packages = ["resco"]
 
 # Linux: PyTorch built for CUDA 12.6 (the PyPI wheel of torch 2.11 targets CUDA 13). Windows: PyPI (CPU).
 [tool.uv.sources]

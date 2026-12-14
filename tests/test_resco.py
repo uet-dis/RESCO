@@ -3,15 +3,15 @@ import numpy as np
 import pandas as pd
 import torch
 
-from depo.encoder import Encoder, training_profiles
-from depo.inference import FrozenDirectionalEncoder, FrozenDEPO
-from depo.classifier import fit_extra_trees
-from depo.audit import score_bound, summarize_bin
-from depo.openset_data import build_graphs, fit_scaler
-from depo.rejector import calibrate, decide, fit_bank, knn_distance
+from resco.encoder import Encoder, training_profiles
+from resco.inference import FrozenDirectionalEncoder, FrozenRESCO
+from resco.classifier import fit_extra_trees
+from resco.audit import score_bound, summarize_bin
+from resco.openset_data import build_graphs, fit_scaler
+from resco.rejector import calibrate, decide, fit_bank, knn_distance
 
 
-class TestDEPO(unittest.TestCase):
+class TestRESCO(unittest.TestCase):
     def test_frozen_mapping_and_cache(self):
         train = pd.DataFrame(dict(IPV4_SRC_ADDR=["a", "a", "b"], IPV4_DST_ADDR=["b", "a", "b"],
                                   x=[1., 2., 3.], Attack=["Benign", "Benign", "A"], row_id=[0, 1, 2]))
@@ -26,7 +26,7 @@ class TestDEPO(unittest.TestCase):
         self.assertEqual(meta["node_map"], {"a": 0, "b": 1})
         self.assertEqual(meta["fit_fingerprint"], meta2["fit_fingerprint"])
         self.assertEqual(graphs["test_known"]["edge_index"][0, 0].item(), meta["unseen_node"])
-        model = Encoder(1, "depo", {"embedding_dim": 4}).eval()
+        model = Encoder(1, "resco", {"embedding_dim": 4}).eval()
         with torch.no_grad():
             model.fc_out.bias.fill_(0.2)
             model.fc_in.bias.fill_(0.3)
@@ -44,7 +44,7 @@ class TestDEPO(unittest.TestCase):
             knn_distance(bank, z.numpy(), (3,))
 
     def test_standalone_prediction(self):
-        net = Encoder(2, "depo", {"embedding_dim": 4}).eval()
+        net = Encoder(2, "resco", {"embedding_dim": 4}).eval()
         mean_in = torch.tensor([[1., 2.], [0., 0.]])
         mean_out = torch.tensor([[2., 1.], [0., 0.]])
         cache = FrozenDirectionalEncoder(net, ((mean_in, mean_out), None))
@@ -56,7 +56,7 @@ class TestDEPO(unittest.TestCase):
         z = cache.encode(src, dst, x).numpy()
         forest = fit_extra_trees(z, [0, 0, 1, 1], 2, 1)
         bank = fit_bank(z, "cpu")
-        state = FrozenDEPO(cache, meta, forest, bank, 1, 2.)
+        state = FrozenRESCO(cache, meta, forest, bank, 1, 2.)
         names = ["a", "new", "a", "another"]
         dest = ["a", "a", "newer", "other"]
         labels, scores = state.predict_batch(names, dest, x)
@@ -65,7 +65,7 @@ class TestDEPO(unittest.TestCase):
             self.assertEqual(label, labels[i])
             self.assertAlmostEqual(score, scores[i], places=3)
         self.assertEqual(state.node_map, {"a": 0})
-        rejected = FrozenDEPO(cache, meta, forest, bank, 1, -1.)
+        rejected = FrozenRESCO(cache, meta, forest, bank, 1, -1.)
         self.assertEqual(rejected.predict_one("never-seen", "a", x[0])[0], 2)
 
     def test_score_bound(self):
