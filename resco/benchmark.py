@@ -18,6 +18,7 @@ from .theory import cache_payload_bytes, cache_break_even
 from .openset_data import load_data
 from .rejector import knn_distance
 from .training import load_model
+from .provenance import run_provenance
 
 
 def quantiles(values):
@@ -125,6 +126,7 @@ def benchmark(dataset, seed, root=ROOT, device=None, n=1000, batch_size=256, rep
                 cached_uncached_max_score_error=float(np.max(score_error)),
                 cached_uncached_label_agreement=float(1-np.mean(cache_flips)),
                 cached_uncached_rejection_flips=int(np.sum(reject_flips)))
+    result["provenance"]=run_provenance(meta,graphs,seed,config["rejection"],**state.provenance)
     path=Path(root)/"outputs"/config["dataset"]/"resco"/"benchmark"/f"seed_{seed}-{str(device).replace(':','_')}.json"
     write_json(path,result)
     print(path)

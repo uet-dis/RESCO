@@ -12,7 +12,7 @@ import pandas as pd
 import torch
 
 import main as cli
-from resco.analysis import analyze_seed, select_analysis
+from resco.analysis import analyze_seed, select_analysis, summarize_analysis
 from resco.baseline_artifacts import evaluate as evaluate_artifact
 from resco.classifier import classifier_path, fit_classifier
 from resco.classifier_comparison import EXTERNAL, run as compare_classifiers
@@ -242,6 +242,34 @@ class ContractTests(unittest.TestCase):
         self.assertAlmostEqual(point.unk_recall.iloc[0], reference["unk_recall"], places=6)
         records = select_analysis(sweep, logits, small(DATASET))
         self.assertEqual(set(records["sensitivity"].panel), {"neighbors", "rejection_target", "bank"})
+
+    def test_analysis_provenance_and_summary_guards(self):
+        # Each analysed seed records its fit/split digests; a summary refuses duplicate seeds or mixed splits.
+        root = self.root
+        real = load_config
+
+        def small(name):
+            config = real(name)
+            config["analysis"] = dict(k_values=[1], frr_values=[config["rejection"]["frr"]], bank_sizes=[50],
+                                      threshold_rules=["global"])
+            return config
+
+        with mock.patch("resco.evaluation.load_config", side_effect=small):
+            tables = analyze_seed(DATASET, "resco", 1, root)
+        folder = root / "outputs" / DATASET / "resco" / "analysis"
+        record = read_json(folder / "seed_1" / "provenance.json")
+        graphs, meta = load_data(DATASET, root)
+        self.assertEqual(record["fit_fingerprint"], meta["fit_fingerprint"])
+        self.assertEqual(record["split_digests"], {n: split_digest(graphs[n])
+                                                   for n in ("val_thr", "test_known", "test_unknown")})
+        self.assertEqual(set(record["bank_row_digests"]), {"50"})
+        self.assertIn("environment", record)
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            summarize_analysis(DATASET, "resco", [tables, tables], root)
+        other = {name: frame.assign(seed=2) for name, frame in tables.items()}
+        write_json(folder / "seed_2" / "provenance.json", dict(record, split_digests={}))
+        with self.assertRaisesRegex(ValueError, "different splits"):
+            summarize_analysis(DATASET, "resco", [tables, other], root)
 
     def test_prepared_split_row_ids_and_class_coverage(self):
         with tempfile.TemporaryDirectory() as d:

@@ -14,7 +14,7 @@ import numpy as np
 from .config import ROOT, load_config, read_json, write_json
 from .evaluation import metrics
 from .openset_data import load_data
-from .provenance import split_digest
+from .provenance import run_provenance, split_digest
 from .rejector import calibrate, decide
 
 SPLITS=("val_thr","test_known","test_unknown")
@@ -58,6 +58,10 @@ def evaluate(dataset, artifact, root=ROOT, mode="recalibrated"):
                      graphs["test_known"]["y"].numpy(),threshold,meta)
     result.update(calibration_mode=mode,manifest=info,
                   calibration_frr=float((decide(scores["val_thr"],pred["val_thr"],threshold,K)==K).mean()))
+    result["provenance"] = run_provenance(meta,graphs,info["seed"],config["rejection"],method=info["method"],
+                                          calibration_mode=mode,threshold=threshold,
+                                          calibration_source="val_thr" if mode=="recalibrated" else
+                                          info["original_tau_source"])
     return result
 
 

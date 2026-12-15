@@ -62,8 +62,25 @@ class PipelineTest(unittest.TestCase):
             for result in (out,raw,direct,fallback):
                 self.assertTrue(0 <= result["kp1_all"] <= 1)
                 self.assertTrue(0 <= result["calibration_frr"] <= 1)
+            # Comparison runs carry the same code, data, and split record as the evaluation.
+            for result in (raw,direct,fallback):
+                record=result["provenance"]
+                for key in ("commit","dirty","environment","fit_fingerprint","split_digests"):
+                    self.assertEqual(record[key],out["provenance"][key])
+                self.assertEqual(record["threshold"]["rule"],"global")
+            self.assertEqual(raw["provenance"]["models"]["bank_row_digest"],out["provenance"]["bank_row_digest"])
+            self.assertEqual(fallback["provenance"]["models"]["resco"]["encoder_fingerprint"],
+                             out["provenance"]["encoder_fingerprint"])
             timing=benchmark(dataset,1,root,"cpu",n=3,batch_size=2,repeats=2)
             self.assertGreater(timing["encoder_only"]["cache_role_payload_bytes"],0)
+            # Frozen inference uses the evaluation bank rows, model and splits.
+            for key in ("encoder_fingerprint","bank_row_digest","fit_fingerprint","split_digests"):
+                self.assertEqual(timing["provenance"][key],out["provenance"][key])
+            # Numerical invariance at a fixed bank and threshold; label flips only next to the threshold.
+            self.assertEqual(timing["flips"],timing["flips_near_threshold"])
+            for key in ("single_batch_max_score_error","permuted_max_score_error",
+                        "cached_uncached_max_embedding_error","cached_uncached_max_score_error"):
+                self.assertLessEqual(timing[key],1e-4)
             approx=compare_hnsw(dataset,1,root,"cpu",links=8,ef_search=32,ef_construction=40)
             fixed=approx["comparisons"]["fixed_exact_threshold"]
             self.assertEqual(fixed["metrics"]["tau"],approx["exact"]["tau"])
@@ -113,4 +130,16 @@ class PipelineTest(unittest.TestCase):
             labels,scores=state.predict_batch([known.IPV4_SRC_ADDR,"unseen"],[known.IPV4_DST_ADDR,"unseen"],[q,q])
             self.assertEqual(label,labels[0])
             np.testing.assert_allclose(score,scores[0],atol=1e-3)
+            # Duplicate, reordered and role-missing queries: no query affects another one.
+            src=[known.IPV4_SRC_ADDR,known.IPV4_SRC_ADDR,"unseen",known.IPV4_SRC_ADDR]
+            dst=[known.IPV4_DST_ADDR,known.IPV4_DST_ADDR,known.IPV4_DST_ADDR,"unseen"]
+            labels,scores=state.predict_batch(src,dst,[q]*4)
+            back_labels,back_scores=state.predict_batch(src[::-1],dst[::-1],[q]*4)
+            self.assertEqual(labels[0],labels[1])
+            np.testing.assert_allclose(scores[0],scores[1],atol=1e-6)
+            np.testing.assert_array_equal(labels,back_labels[::-1])
+            np.testing.assert_allclose(scores,back_scores[::-1],atol=1e-6)
+            for i in (2,3):
+                self.assertEqual(state.predict_one(src[i],dst[i],q)[0],labels[i])
+                self.assertTrue(np.isfinite(scores[i]) and 0 <= labels[i] <= len(meta["classes"]))
             print("Synthetic pipeline passed: fit, evaluation, raw baseline, fallback, standalone inference without test files.")

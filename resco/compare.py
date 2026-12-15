@@ -16,6 +16,8 @@ import torch
 from .evaluation import EVAL_SPLITS, build_bank, evaluation_state, metrics
 from .openset_data import load_data
 from .rejector import calibrate, decide, fit_bank, knn_distance, sample_bank
+from .classifier import encoder_fingerprint
+from .provenance import array_digest, run_provenance
 
 
 def raw_outputs(graphs, metadata, seed, settings, backend):
@@ -29,7 +31,7 @@ def raw_outputs(graphs, metadata, seed, settings, backend):
         z = graphs[name]["edge_attr"].numpy()
         scores[name] = knn_distance(bank, z, (settings["k"],))[:, 0]
         preds[name] = classify(model, z)
-    return scores, preds
+    return scores, preds, dict(bank_row_digest=array_digest(train["row_id"][indices].numpy()))
 
 
 def direct_profiles(graph, context, batch_size, self_exclusion=False, indices=None):
@@ -57,21 +59,23 @@ def direct_outputs(graphs, metadata, seed, settings, backend, batch_size):
     y = train["y"].numpy()
     z = direct_profiles(train,context,batch_size,True)
     model = fit_extra_trees(z,y,metadata["K"],seed)
-    bank = fit_bank(z[sample_bank(y,settings["bank_size"],seed)],backend)
+    indices = sample_bank(y,settings["bank_size"],seed)
+    bank = fit_bank(z[indices],backend)
     del z
     scores,preds = {},{}
     for name in EVAL_SPLITS:
         z = direct_profiles(graphs[name],context,batch_size)
         scores[name] = knn_distance(bank,z,(settings["k"],))[:,0]
         preds[name] = classify(model,z)
-    return scores,preds
+    return scores,preds,dict(bank_row_digest=array_digest(train["row_id"][indices].numpy()))
 
 
 def encoded_outputs(dataset, encoder, seed, root, device, data, settings):
     state = evaluation_state(dataset, encoder, seed, root, device, data)
-    bank, _ = build_bank(state, settings["bank_size"], "cpu" if str(device) == "cpu" else None)
+    bank, indices = build_bank(state, settings["bank_size"], "cpu" if str(device) == "cpu" else None)
     scores = {name: knn_distance(bank, z, (settings["k"],))[:, 0] for name, z in state["z"].items()}
-    return scores, state["predictions"]
+    return scores, state["predictions"], dict(encoder_fingerprint=encoder_fingerprint(state["checkpoint"]),
+                                              bank_row_digest=array_digest(state["graphs"]["train"]["row_id"][indices].numpy()))
 
 
 def coverage_routes(graphs):
@@ -113,16 +117,17 @@ def run(dataset, seed, method, root=ROOT, device=None):
     settings = config["rejection"]
     route_info = None
     if method == "raw":
-        scores, preds = raw_outputs(graphs, metadata, seed, settings, "cpu" if str(device) == "cpu" else None)
+        scores, preds, models = raw_outputs(graphs, metadata, seed, settings, "cpu" if str(device) == "cpu" else None)
     elif method == "direct":
-        scores, preds = direct_outputs(graphs, metadata, seed, settings,
+        scores, preds, models = direct_outputs(graphs, metadata, seed, settings,
                                        "cpu" if str(device) == "cpu" else None,
                                        config["training"]["batch_size"])
     elif method == "fallback":
         ctx = encoded_outputs(dataset, "resco", seed, root, device, data, settings)
         flo = encoded_outputs(dataset, "flow-only", seed, root, device, data, settings)
         routes = coverage_routes(graphs)
-        scores, preds, route_info = route_outputs(ctx, flo, routes, settings["frr"])
+        scores, preds, route_info = route_outputs(ctx[:2], flo[:2], routes, settings["frr"])
+        models = {"resco": ctx[2], "flow-only": flo[2]}
     else:
         raise ValueError(method)
     K = metadata["K"]
@@ -138,6 +143,8 @@ def run(dataset, seed, method, root=ROOT, device=None):
                   route_info=route_info)
     if route_info is not None:
         result["context_coverage"] = {n:float(routes[n].mean()) for n in EVAL_SPLITS}
+    result["provenance"] = run_provenance(metadata, graphs, seed, settings, method=method, models=models,
+                                          threshold=threshold, route_info=route_info, calibration_source="val_thr")
     path = Path(root)/"outputs"/config["dataset"]/"comparison"/method/f"seed_{seed}.json"
     write_json(path,result)
     print(path)

@@ -7,7 +7,7 @@ import pandas as pd
 import torch
 from sklearn.metrics import f1_score
 
-from .config import DATASETS, ROOT, dataset_name, load_config
+from .config import DATASETS, ROOT, dataset_name, load_config, read_json, write_json
 from .encoder import embed, head_logits
 from .evaluation import evaluation_state, print_table, ranking_metrics
 from .rejector import calibrate, decide, fit_bank, knn_distance, logit_ood_scores, sample_bank
@@ -97,6 +97,12 @@ def analyze_seed(dataset, encoder, seed, root=ROOT, state=None, data=None, conte
     tables = dict(sweep=sweep, logit_rejectors=logit_rows, bank_composition=composition)
     for name, rows in tables.items():
         pd.DataFrame(rows).to_csv(folder / f"{name}.csv", index=False, encoding="utf-8")
+    from .classifier import encoder_fingerprint
+    from .provenance import array_digest, run_provenance
+    write_json(folder / "provenance.json", run_provenance(
+        metadata, graphs, seed, grid, encoder=encoder, encoder_fingerprint=encoder_fingerprint(state["checkpoint"]),
+        calibration_source="val_thr",
+        bank_row_digests={str(size): array_digest(graphs["train"]["row_id"][idx].numpy()) for size, idx in banks.items()}))
     return {name: pd.DataFrame(rows) for name, rows in tables.items()}
 
 
@@ -166,8 +172,15 @@ def analysis_tables(dataset, analyses):
 
 def summarize_analysis(dataset, encoder, analyses, root=ROOT):
     # Printed and saved as analysis/summary.csv; the full grids stay in the seed folders.
-    tables = analysis_tables(dataset, analyses)
     folder = Path(root) / "outputs" / dataset_name(dataset) / encoder / "analysis"
+    seeds = [int(a["sweep"].seed.iloc[0]) for a in analyses]
+    if len(set(seeds)) != len(seeds):
+        raise ValueError("Duplicate model seeds in analysis summary")
+    records = [read_json(folder / f"seed_{s}" / "provenance.json") for s in seeds]
+    if any((r["fit_fingerprint"], r["split_digests"]) != (records[0]["fit_fingerprint"], records[0]["split_digests"])
+           for r in records):
+        raise ValueError("Cannot summarize seeds analysed on different splits")
+    tables = analysis_tables(dataset, analyses)
     pd.concat(tables, names=["table"]).reset_index(level=0).to_csv(folder / "summary.csv", index=False,
                                                                      encoding="utf-8")
     print(f"\n{dataset_name(dataset)} {encoder}, mean over {len(analyses)} seed{'s' * (len(analyses) > 1)}")

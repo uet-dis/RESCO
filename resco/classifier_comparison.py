@@ -14,7 +14,7 @@ from .classifier import classify, classifier_path, encoder_fingerprint, load_cla
 from .config import ROOT, default_device, load_config, read_json, write_json
 from .encoder import embed, head_logits, training_profiles
 from .openset_data import load_fit_data
-from .provenance import split_digest
+from .provenance import file_digest, run_provenance, split_digest
 from .training import load_model
 
 EXTERNAL = ("DNN","CNN","XGBoost","LightGBM","CatBoost")
@@ -67,6 +67,9 @@ def run(dataset, seed=1, root=ROOT, device=None, artifacts=None):
             result["downstream"].append(dict(name=name,macro_f1=value,source="imported selection artifact",
                                              training_config=info["training_config"]))
             result["missing_downstream"].remove(name)
+    result["provenance"] = run_provenance(meta, graphs, seed, dict(selection_labels=labels), names=("val_sel",),
+                                          encoder_fingerprint=fingerprint,
+                                          classifier_sha256=file_digest(classifier_path(dataset,"resco",seed,root)))
     path = Path(root)/"outputs"/config["dataset"]/"resco"/"classifier_comparison"/f"seed_{seed}.json"
     write_json(path,result)
     print(path)

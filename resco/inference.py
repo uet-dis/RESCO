@@ -74,7 +74,13 @@ class FrozenRESCO:
             distances.append(knn_distance(bank, z, (settings["k"],))[:, 0])
         tau = calibrate(np.concatenate(distances), cal["y"].numpy(), metadata["K"],
                         metadata["benign_id"], settings["frr"])["tau"]
-        return cls(cache, metadata, model, bank, settings["k"], tau)
+        state = cls(cache, metadata, model, bank, settings["k"], tau)
+        from .provenance import array_digest, file_digest
+        state.provenance = dict(encoder_fingerprint=encoder_fingerprint(checkpoint),
+                                classifier_sha256=file_digest(classifier_path(dataset, "resco", seed, root)),
+                                bank_row_digest=array_digest(train["row_id"][indices].numpy()),
+                                calibration_source="val_thr")
+        return state
 
     def predict_batch(self, srcs, dsts, features):
         src = [self.node_map.get(str(ip), self.unseen) for ip in srcs]
