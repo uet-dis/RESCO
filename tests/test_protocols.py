@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 
 from resco.protocols import grouped_split, temporal_split
-from resco.openset_data import build_graphs, fit_scaler, host_split, validation_halves, validate_host_parts, drop_conflicts, multilabel_rows
+from resco.openset_data import build_graphs, fit_scaler, host_split, validation_halves, validate_host_parts, drop_conflicts, multilabel_rows, check_support
 from resco.verify import validate
 
 
@@ -101,6 +101,73 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(sum(manifest["host_counts"]),100)
         self.assertEqual(set(parts["test_unknown"].Attack),{"U"})
         self.assertTrue(set(parts["val_sel"].row_id).isdisjoint(parts["val_thr"].row_id))
+
+    def test_support_rules(self):
+        def part(counts):
+            labels = [c for c, n in counts.items() for _ in range(n)]
+            return pd.DataFrame(dict(Attack=labels))
+        known, held = {"Benign", "A", "B"}, {"U"}
+        ok = dict(train=part(dict(Benign=50, A=50, B=50)), val_sel=part(dict(Benign=10, A=10, B=10)),
+                  val_thr=part(dict(Benign=10, A=10, B=10)), test_known=part(dict(Benign=10, A=10, B=10)),
+                  test_unknown=part(dict(U=100)))
+        check_support(ok, known, held, "toy")
+        bad = [dict(ok, val_thr=part(dict(Benign=10, A=9, B=10))),          # a known class below 10
+               dict(ok, test_unknown=part(dict(U=99))),                       # fewer than 100 unknown flows
+               dict(ok, test_known=part(dict(Benign=10, A=10, B=10, U=1))),   # held-out label in a known part
+               dict(ok, test_unknown=part(dict(U=100, A=1)))]                 # known label in the unknown part
+        for parts in bad:
+            with self.assertRaises(ValueError):
+                check_support(parts, known, held, "toy")
+        with self.assertRaisesRegex(ValueError, "two known attack"):
+            check_support(ok, {"Benign", "A"}, held, "toy")
+
+    def test_raw_sources_csv_zip_and_fingerprint(self):
+        import hashlib, tempfile, zipfile
+        from pathlib import Path
+        from resco.config import load_config
+        from resco.openset_data import fit_fingerprint, raw_sources
+        name = "NF-UNSW-NB15-v2"
+        csv_name = load_config(name)["data"]["csv"][0]
+        with tempfile.TemporaryDirectory() as d:
+            raw = Path(d) / "data" / "raw"
+            raw.mkdir(parents=True)
+            self.assertEqual(raw_sources(name, d), [])
+            with zipfile.ZipFile(raw / "release.zip", "w") as z:
+                z.writestr(f"folder/{csv_name}", "a,b\n1,2\n")
+            (got,) = raw_sources(name, d)
+            self.assertEqual(got["file"], "release.zip")
+            self.assertEqual(got["sha256"], hashlib.sha256((raw / "release.zip").read_bytes()).hexdigest())
+            (raw / csv_name).write_text("a,b\n1,2\n")              # an extracted CSV is read before any zip
+            self.assertEqual(raw_sources(name, d)[0]["file"], csv_name)
+        known = self.raw[self.raw.Attack != "U"]
+        parts = validation_halves(dict(train=known.iloc[0::2], val=known.iloc[1::4], test_known=known.iloc[3::4],
+                                       test_unknown=self.raw[self.raw.Attack == "U"]), self.cfg)
+        graphs, meta = build_graphs(parts, fit_scaler(parts["train"], ["x"]), ["x"], [-10., 10.])
+        before = fit_fingerprint(graphs, meta)
+        meta["raw_sources"] = [dict(file="x.zip", bytes=1, sha256="0")]
+        self.assertEqual(fit_fingerprint(graphs, meta), before)
+
+    def test_prepare_partition_support(self):
+        import tempfile
+        from unittest import mock
+        from resco.config import read_json
+        from resco.openset_data import data_folder, prepare
+        rng = np.random.default_rng(0)
+
+        def toy(n_fuzzers):
+            counts = dict(Benign=400, DoS=400, Fuzzers=n_fuzzers, Analysis=60, Exploits=60, Worms=60)
+            labels = np.repeat(list(counts), list(counts.values()))
+            n = len(labels)
+            return pd.DataFrame(dict(IPV4_SRC_ADDR=rng.choice(["a", "b", "c"], n), IPV4_DST_ADDR=rng.choice(["d", "e"], n),
+                                     Attack=labels, x=rng.normal(size=n), y=rng.normal(size=n), row_id=np.arange(n)))
+        source = [dict(file="toy.zip", bytes=1, sha256="0")]
+        with tempfile.TemporaryDirectory() as d, mock.patch("resco.openset_data.raw_sources", return_value=source):
+            with mock.patch("resco.openset_data.load_raw", return_value=toy(400)):
+                prepare("NF-UNSW-NB15-v2/P1", d)
+            self.assertEqual(read_json(data_folder("NF-UNSW-NB15-v2/P1", d) / "dataset.json")["raw_sources"], source)
+            with mock.patch("resco.openset_data.load_raw", return_value=toy(60)):
+                with self.assertRaisesRegex(ValueError, "infeasible partition"):
+                    prepare("NF-UNSW-NB15-v2/P1", d, force=True)
 
 if __name__=="__main__":
     unittest.main()

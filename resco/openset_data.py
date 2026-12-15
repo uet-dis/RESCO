@@ -3,6 +3,7 @@
 # only), validation halves, scaling fitted on Benign training flows, and the IP graph. `python main.py download|prepare`.
 import json
 import hashlib
+import re
 import time
 import urllib.request
 import zipfile
@@ -18,6 +19,7 @@ from .config import ROOT, dataset_name, load_config, read_json, write_json
 UQ_API = "https://api.rdm.uq.edu.au/datasets/{}/download"
 NON_FEATURES = {"IPV4_SRC_ADDR", "IPV4_DST_ADDR", "Label", "Attack", "Label_15class", "row_id", "Timestamp"}
 SPLITS = ("train", "val_sel", "val_thr", "test_known", "test_unknown")
+PARTITION = re.compile(r"P\d+")          # additional held-out settings P1-P5 of the configs
 
 
 # Download
@@ -114,6 +116,20 @@ def read_cicids2017(raw, retain_timestamp=False):
     raw[features] = raw[features].apply(pd.to_numeric, errors="coerce")
     raw[features] = raw[features].replace([np.inf, -np.inf], np.nan)
     return raw.dropna(subset=features, how="any").copy()[identifiers + features]
+
+
+def raw_sources(dataset, root=ROOT):
+    """SHA-256 of the release files that load_raw reads (recorded in dataset.json, not in the fit fingerprint)."""
+    from .provenance import file_digest
+    config = load_config(dataset)
+    data, raw_dir = config["data"], Path(root) / "data" / "raw"
+    if data["reader"] == "cicids2017":
+        files = sorted(raw_dir.rglob("GeneratedLabelledFlows.zip"))[:1] or cicids2017_csvs(raw_dir)
+    else:
+        path = find_csv(raw_dir, data["csv"])
+        files = [path] if path else [a for a in sorted(raw_dir.rglob("*.zip"))
+                                     if any(Path(m).name in data["csv"] for m in zipfile.ZipFile(a).namelist())][:1]
+    return [dict(file=f.name, bytes=f.stat().st_size, sha256=file_digest(f)) for f in files]
 
 
 def load_raw(dataset, root=ROOT):
@@ -266,21 +282,29 @@ def validate_host_parts(parts, manifest, raw, config):
     groups = {n: set(v) for n, v in manifest["host_groups"].items()}
     if any(groups[a] & groups[b] for a,b in (("train","validation"),("train","test"),("validation","test"))):
         raise ValueError("Overlapping host groups")
-    known = set(raw.Attack.astype(str)) - set(config["data"]["held_out"])
     held = set(config["data"]["held_out"])
-    if len(known - {"Benign"}) < 2:
+    if len(set(raw.Attack.astype(str)) - held - {"Benign"}) < 2:
         raise ValueError("Host protocol requires at least two known attack classes")
     for name, rows in parts.items():
         group = "train" if name == "train" else "validation" if name.startswith("val_") else "test"
         endpoints = set(rows.IPV4_SRC_ADDR.astype(str)) | set(rows.IPV4_DST_ADDR.astype(str))
         if not endpoints <= groups[group]:
             raise ValueError(f"Wrong host group: {name}")
+    check_support(parts, set(raw.Attack.astype(str)) - held, held, "Infeasible host split")
+
+
+def check_support(parts, known, held, label):
+    """Support rules of the host split and of P1-P5: at least two known attack classes, at least 10 flows of every
+    known class in each of train/val_sel/val_thr/test_known, at least 100 held-out test flows, labels in their part."""
+    if len(known - {"Benign"}) < 2:
+        raise ValueError(f"{label}: at least two known attack classes required")
+    for name, rows in parts.items():
         counts = rows.Attack.astype(str).value_counts()
         if name == "test_unknown":
             if len(rows) < 100 or not set(counts.index) <= held:
-                raise ValueError("Infeasible host split: unknown test support/labels")
-        elif not set(counts.index) <= known or any(counts.get(c,0) < 10 for c in known):
-            raise ValueError(f"Infeasible host split: known-class support in {name}")
+                raise ValueError(f"{label}: unknown test support/labels")
+        elif not set(counts.index) <= known or any(counts.get(c, 0) < 10 for c in known):
+            raise ValueError(f"{label}: known-class support in {name}")
 
 
 def validation_halves(parts, config):
@@ -410,6 +434,9 @@ def prepare(dataset, root=ROOT, force=False):
             protocol = "host"
         else:
             parts = validation_halves(split(raw, config), config)
+            if PARTITION.fullmatch(name.partition("/")[2]):       # P1-P5 only; the primary setting is not filtered
+                held = set(config["data"]["held_out"])
+                check_support(parts, set(raw.Attack.astype(str)) - held, held, f"{name}: infeasible partition")
     else:
         raise ValueError(f"Unknown split protocol: {protocol}")
     graphs, metadata = build_graphs(parts, fit_scaler(parts["train"], features), features,
@@ -420,6 +447,7 @@ def prepare(dataset, root=ROOT, force=False):
     if host_manifest is not None:
         metadata["host_manifest"] = host_manifest
     metadata["raw_rows"] = len(raw)          # flows before the split (after the per-class sample, if any)
+    metadata["raw_sources"] = raw_sources(name, root)
     save_data(name, graphs, metadata, root)
     print(f"{name}: prepared {len(raw):,} flows, {metadata['num_nodes']:,} nodes, "
           f"K={metadata['K']}, F={metadata['F']} ({time.perf_counter() - started:.0f} s)")
