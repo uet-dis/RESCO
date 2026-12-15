@@ -20,7 +20,7 @@ from resco.evaluation import HEADLINE, evaluate_seed, evaluation_state, print_ta
 from resco.openset_data import download_dataset, drop_conflicts, host_split, load_data, load_fit_data, multilabel_rows, prepare, \
     sample_classes, split
 from resco.rejector import THRESHOLD_RULES, calibrate, decide, fit_bank, knn_distance, logit_ood_scores, sample_bank
-from resco.training import download_models, model_config, same_settings, set_seed, train_pair, train_seed
+from resco.training import model_config, same_settings, set_seed, train_pair, train_seed
 
 # Self-test on toy data (no dataset needed)
 
@@ -203,7 +203,7 @@ def selftest():
 
 def main():
     parser = argparse.ArgumentParser(
-        description="RESCO pipeline: download -> prepare -> train (or download --models) -> evaluate; "
+        description="RESCO pipeline: download -> prepare -> train -> evaluate; "
                     "analyze is optional. Settings come from configs/<dataset>.yaml; the options "
                     "below override them. See README.md.")
     parser.add_argument("step", choices=("selftest", "download", "prepare", "train", "evaluate", "analyze"))
@@ -214,7 +214,6 @@ def main():
     parser.add_argument("--encoder", nargs="+", default=["resco"],
                         help=f"default: resco; the ablation adds {', '.join(ENCODERS[1:])}; 'all' = all {len(ENCODERS)}")
     parser.add_argument("--seeds", nargs="+", type=int, help="default: the seeds of the config")
-    parser.add_argument("--models", action="store_true", help="download: the paper's trained models")
     parser.add_argument("--force", action="store_true", help="prepare/train: replace existing outputs")
     parser.add_argument("--epochs", type=int)
     parser.add_argument("--patience", type=int)
@@ -229,8 +228,6 @@ def main():
 
     if args.step == "selftest":
         return selftest()
-    if args.step == "download" and args.models:
-        return download_models(args.root)
     if not args.dataset:
         parser.error(f"{args.step} needs --dataset (a dataset name or 'all')")
     try:

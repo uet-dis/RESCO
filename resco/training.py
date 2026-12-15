@@ -1,8 +1,6 @@
-# Joint training of the encoder and the head, checkpoints, and the paper's trained models.
-# `python main.py train` and `python main.py download --models`.
+# Joint training of the encoder and the head, and checkpoints. `python main.py train`.
 import random
 import time
-import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -10,11 +8,9 @@ import torch
 from sklearn.metrics import f1_score
 from torch import nn
 
-from .config import DATASETS, ROOT, dataset_name, default_device, load_config
-from .encoder import ENCODERS, Encoder, Head, training_profiles
-from .openset_data import fetch, load_fit_data
-
-MODELS_URL = "https://github.com/uet-dis/RESCO/releases/latest/download/models.zip"
+from .config import ROOT, dataset_name, default_device, load_config
+from .encoder import Encoder, Head, training_profiles
+from .openset_data import load_fit_data
 
 
 def set_seed(seed):
@@ -166,7 +162,7 @@ def train_seed(dataset, encoder, seed, root=ROOT, epochs=None, patience=None, fo
 def load_model(dataset, encoder, seed, metadata, root=ROOT, device="cpu"):
     path = model_path(dataset, encoder, seed, root)
     if not path.exists():
-        raise FileNotFoundError(f"{path} not found; train it or run `python main.py download --models`")
+        raise FileNotFoundError(f"{path} not found; run `python main.py train` first")
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     expected = dict(dataset=dataset_name(dataset), encoder=encoder, seed=seed, F=metadata["F"],
                     K=metadata["K"], classes=metadata["classes"],
@@ -186,26 +182,3 @@ def load_model(dataset, encoder, seed, metadata, root=ROOT, device="cpu"):
     net.eval()
     head.eval()
     return net, head, checkpoint
-
-
-def download_models(root=ROOT):
-    # The paper's trained encoder/head pairs for every dataset, encoder and seed.
-    root = Path(root)
-    expected = {model_path(d, e, s, root).relative_to(root).as_posix()
-                for d in DATASETS for e in ENCODERS for s in load_config(d)["training"]["seeds"]}
-    if all((root / path).exists() for path in expected):
-        print("Paper models: already present")
-        return
-    target = root / "data" / "models.zip"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if not target.exists():
-        print("Paper models: downloading")
-        fetch(MODELS_URL, target)
-    with zipfile.ZipFile(target) as archive:
-        members = [item for item in archive.infolist() if not item.is_dir()]
-        if any(item.filename not in expected for item in members):
-            raise ValueError("Unexpected file in models.zip")
-        for item in members:
-            if not (root / item.filename).exists():
-                archive.extract(item, root)
-    print(f"Paper models: {len(members)} files in checkpoints/")
