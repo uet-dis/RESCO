@@ -436,7 +436,7 @@ def load_fit_data(dataset, root=ROOT, include_calibration=False):
 
 
 def load_splits(dataset, root, names):
-    """Read only requested tensors; verify the training/selection fingerprint."""
+    """Read only requested tensors; check row IDs and class coverage; verify the training/selection fingerprint."""
     if not {"train", "val_sel"} <= set(names) or not set(names) <= set(SPLITS):
         raise ValueError("Invalid prepared split selection")
     folder = data_folder(dataset, root)
@@ -472,6 +472,16 @@ def load_splits(dataset, root, names):
             raise ValueError("test_unknown must carry the Unknown label only")
         if name != "test_unknown" and not bool(known.all()):
             raise ValueError(f"Unknown labels found in {name}")
+        ids = graph["row_id"].numpy()
+        if len(np.unique(ids)) != len(ids):
+            raise ValueError(f"Duplicate row IDs: {name}")
+        # Every known class in every known split; E_sel may miss one only under the temporal selection policy.
+        if name != "test_unknown" and len(torch.unique(graph["y"])) != metadata["K"] \
+                and not (name == "val_sel" and expected_policy):
+            raise ValueError(f"Known class coverage failure: {name}")
+    ids = np.concatenate([graph["row_id"].numpy() for graph in graphs.values()])
+    if len(np.unique(ids)) != len(ids):
+        raise ValueError("Row IDs shared between prepared splits")
     if fit_fingerprint(graphs, metadata) != metadata.get("fit_fingerprint"):
         raise ValueError("Prepared training/selection data do not match the manifest")
     return graphs, metadata
